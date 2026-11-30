@@ -35,6 +35,27 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertContains(response, "AISStream developer docs")
         self.assertContains(response, "Preview appears after packing")
 
+    def test_basic_cargo_and_pack_controls_precede_optional_sections(self):
+        html = self.client.get(reverse("upload")).content.decode()
+        self.assertLess(html.index('id="cargo-editor"'), html.index('id="pack-cargo"'))
+        self.assertLess(html.index('id="pack-cargo"'), html.index("Equipment and optional settings"))
+        self.assertLess(html.index('id="pack-cargo"'), html.index("Editable freight quote (optional)"))
+        self.assertLess(html.index('data-field="weight_kg"'), html.index("More item options:"))
+        self.assertLess(html.index('data-field="is_dg"'), html.index("More item options:"))
+        self.assertLess(html.index('data-field="requires_temperature_control"'), html.index("More item options:"))
+
+    def test_weight_and_nominal_volume_are_separate_visible_capacity_measures(self):
+        csv = ("item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n"
+               "TEST,Capacity test,1000,1000,1000,2820,1,false,fixed\n")
+        response = self.client.post(reverse("upload"), {"cargo_csv": csv})
+        self.assertContains(response, '<dt>Payload by weight</dt><dd><strong>10.0%</strong>')
+        self.assertContains(response, '<dt>Nominal space by volume</dt><dd><strong>3.0%</strong>')
+        self.assertContains(response, "1.00 / 33.16 m³")
+        self.assertContains(response, "Unused volume is not necessarily usable space.")
+        html = response.content.decode()
+        self.assertLess(html.index('id="submitted-result"'), html.index('class="capacity-overview"'))
+        self.assertLess(html.index('class="capacity-overview"'), html.index('<details class="capacity-details">'))
+
     @patch.object(mvp_views, "get_marine_forecast")
     def test_weather_endpoint_returns_manual_coordinate_forecast_without_store(self, provider):
         from django.test import override_settings
@@ -282,7 +303,7 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertContains(response, "Overweight")
         self.assertContains(response, "100.0, 100.0, 100.0")
         self.assertContains(response, "30000.000 kg")
-        self.assertContains(response, "÷ payload limit")
+        self.assertContains(response, "Payload by weight")
         self.assertContains(response, "Ratios describe capacity only and do not predict fit")
 
         export = self.client.post(reverse("export-csv"), {"cargo_csv": source})

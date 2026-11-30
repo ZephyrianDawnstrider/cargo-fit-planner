@@ -72,6 +72,7 @@ async function main() {
     await preciseRow.locator('[data-field="width_mm"]').fill('0.1');
     await preciseRow.locator('[data-field="height_mm"]').fill('0.1');
     await preciseRow.locator('[data-field="weight_kg"]').fill('1.001');
+    await preciseRow.locator('.row-handling summary').click();
     await preciseRow.locator('[data-field="orientation"]').selectOption('fixed');
     await preciseRow.locator('[data-field="load_unit_type"]').selectOption('drum_roll');
     await preciseRow.locator('[data-field="floor_only"]').check();
@@ -94,6 +95,7 @@ async function main() {
     await dgRow.locator('[data-field="width_mm"]').fill('100');
     await dgRow.locator('[data-field="height_mm"]').fill('100');
     await dgRow.locator('[data-field="weight_kg"]').fill('20');
+    await dgRow.locator('.row-handling summary').click();
     await dgRow.locator('[data-field="stackable"]').uncheck();
     await dgRow.locator('[data-field="floor_only"]').check();
     await dgRow.locator('[data-field="is_dg"]').check();
@@ -109,6 +111,9 @@ async function main() {
     await page.locator('#packing-result').waitFor({ state: 'attached' });
     const result = JSON.parse(await page.locator('#packing-result').textContent());
     if (result.container.id !== '40hc' || result.totals.input_count !== 9 || result.totals.unplaced_count + result.totals.placed_count !== 9 || result.readiness !== 'manual_compliance_hold' || result.totals.manual_compliance_hold_count !== 1) throw new Error(`Unexpected manual packing result: ${JSON.stringify({container:result.container,totals:result.totals,readiness:result.readiness})}`);
+    for (const label of ['Payload by weight', 'Nominal space by volume']) {
+      if (!(await page.getByText(label, {exact: true}).isVisible())) throw new Error(`Missing visible capacity measure: ${label}`);
+    }
     const resultPanels = await page.evaluate(() => { const ws=document.querySelector('.workspace').getBoundingClientRect(),remaining=document.querySelector('.remaining-panel').getBoundingClientRect(),weather=document.querySelector('.weather-panel').getBoundingClientRect();return {workspaceBottom:ws.bottom,remainingTop:remaining.top,remainingWidth:remaining.width,weatherTop:weather.top}; });
     if (resultPanels.remainingTop < resultPanels.workspaceBottom || resultPanels.remainingTop > resultPanels.weatherTop || resultPanels.remainingWidth < 700) throw new Error(`Remaining cargo is not full-width between packing and optional weather: ${JSON.stringify(resultPanels)}`);
     const heldDg = result.unplaced.find(item => item.source_item_id === 'DG');
@@ -116,13 +121,14 @@ async function main() {
     const tableIds = await page.locator('.placed-panel tbody tr[data-item-id]').evaluateAll(nodes => nodes.map(node => node.dataset.itemId).sort());
     const svgIds = await page.locator('#scene .box-face[data-item-id]').evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.itemId))].sort());
     if (JSON.stringify(tableIds) !== JSON.stringify(result.placed.map(item => item.item_id).sort()) || JSON.stringify(svgIds) !== JSON.stringify(tableIds)) throw new Error('Placed table and SVG item IDs differ');
-    if (!(await page.locator('#scene-mode-note').innerText()).includes('Fit cargo view')) throw new Error('Cargo-fit view is not the default');
+    if (!(await page.locator('#scene-mode-note').innerText()).includes('Full container')) throw new Error('Full-container view is not the default');
+    await page.getByRole('button', { name: 'Fit loaded cargo' }).click();
     const fitBounds = await page.locator('#scene').evaluate(scene => { const boxes=[...scene.querySelectorAll('.box-face[data-item-id]')].map(node=>node.getBBox());return {width:Math.max(...boxes.map(box=>box.x+box.width))-Math.min(...boxes.map(box=>box.x)),height:Math.max(...boxes.map(box=>box.y+box.height))-Math.min(...boxes.map(box=>box.y))}; });
     if (fitBounds.width < 100 || fitBounds.height < 60) throw new Error(`Cargo-fit boxes are not legible: ${JSON.stringify(fitBounds)}`);
     await page.getByRole('button', { name: 'Show full container' }).click();
-    if (!(await page.locator('#scene-mode-note').innerText()).includes('Full container view')) throw new Error('Full-container toggle did not disclose scale mode');
+    if (!(await page.locator('#scene-mode-note').innerText()).includes('Full translucent equipment envelope')) throw new Error('Full-container toggle did not disclose scale mode');
     await page.getByRole('button', { name: 'Fit loaded cargo' }).click();
-    if (!(await page.locator('#scene-mode-note').innerText()).includes('Fit cargo view')) throw new Error('Fit-cargo toggle did not restore default view');
+    if (!(await page.locator('#scene-mode-note').innerText()).includes('Camera fitted to cargo')) throw new Error('Fit-cargo toggle did not switch view');
     const submitted = await page.locator('#cargo-csv').inputValue();
     if (!submitted.includes('800,600,500,25.125') || !submitted.includes('PASTE,Excel pallet,800,600,500,25.125') || !submitted.includes('PRECISE,Precision case,1001,100,100,1.001') || !submitted.includes('DG,Paint drum,100,100,100,20.000,1,false,fixed,drum_roll,true,true,UN1263,3,II')) throw new Error('Manual inputs or DG metadata were not normalized into the submitted CSV');
 
@@ -131,6 +137,9 @@ async function main() {
     await page.setViewportSize({ width: 375, height: 812 });
     const mobile = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     if (mobile.scroll > mobile.client) { const offenders=await page.evaluate(()=>{const els=[...document.querySelectorAll('body > *, main > *, main section, main details, main .panel')].map(el=>({tag:el.tagName,id:el.id,cls:String(el.className?.baseVal??el.className??'').slice(0,70),left:Math.round(el.getBoundingClientRect().left),right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width),scroll:el.scrollWidth,client:el.clientWidth})).filter(el=>el.right>document.documentElement.clientWidth+1||el.scroll>el.client+1);const panel=document.querySelector('.entry-panel');const children=[...panel.querySelectorAll('*')].map(el=>({tag:el.tagName,id:el.id,cls:String(el.className?.baseVal??el.className??'').slice(0,45),left:Math.round(el.getBoundingClientRect().left),right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).filter(el=>el.right>panel.getBoundingClientRect().right+1).slice(0,10);return{els,children}});throw new Error(`Mobile layout overflow: ${JSON.stringify({mobile,...offenders})}`); }
+    const firstOptions = rows.first().locator('.row-handling summary');
+    if (await rows.first().locator('[data-field="orientation"]').isVisible()) throw new Error('Optional item fields are not collapsed by default');
+    await firstOptions.click();
     const mobileFields = ['item_id','name','length_mm','width_mm','height_mm','weight_kg','quantity','stackable','orientation','load_unit_type','floor_only','is_dg','un_number','imdg_class','packing_group'];
     for (const field of mobileFields) if (!await page.locator(`#cargo-rows tr`).first().locator(`[data-field="${field}"]`).isVisible()) throw new Error(`Mobile cargo card hides ${field}`);
     const remainingSummary = await page.locator('.remaining-mobile-card').innerText();

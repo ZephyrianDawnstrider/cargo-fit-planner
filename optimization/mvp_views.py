@@ -255,6 +255,9 @@ def index(request):
                 "input_weight_display": _format_kg(_weight_sum(items)),
                 "placed_weight_display": _format_kg(result["totals"]["placed_weight_kg"]),
                 "remaining_weight_display": _format_kg(_weight_sum(result["unplaced"])),
+                "container_volume_m3": container_volume,
+                "nominal_volume_remaining_m3": max(0.0, container_volume - result["totals"]["placed_volume_m3"]),
+                "payload_remaining_kg": max(0.0, result["container"]["max_payload_kg"] - result["totals"]["placed_weight_kg"]),
                 "payload_utilization_pct": result["totals"]["placed_weight_kg"] / result["container"]["max_payload_kg"] * 100,
                 "volume_utilization_pct": result["totals"]["placed_volume_m3"] / container_volume * 100,
             })
