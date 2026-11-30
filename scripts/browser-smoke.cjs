@@ -53,6 +53,7 @@ async function main() {
     const length = rows.nth(0).locator('[data-field="length_mm"]');
     await unit.selectOption('cm');
     if (await length.inputValue() !== '60') throw new Error('mm to cm conversion failed');
+    if (await length.getAttribute('aria-label') !== 'Row 1: Length (cm)' || await page.locator('header [data-editor-unit]').innerText() !== 'cm') throw new Error('Editor did not announce centimetres');
     await unit.selectOption('m');
     if (await length.inputValue() !== '0.6') throw new Error('cm to m conversion failed');
     await unit.selectOption('mm');
@@ -82,11 +83,12 @@ async function main() {
     await rows.nth(3).getByRole('button', { name: 'Remove cargo row' }).click();
     await rows.nth(2).getByRole('button', { name: 'Remove cargo row' }).click();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
+    if (!(await page.locator('#toggle-paste').evaluate(node => node === document.activeElement)) || await page.locator('#toggle-paste').getAttribute('aria-expanded') !== 'false') throw new Error('Close did not return focus to the paste opener');
     await unit.selectOption('mm');
 
     await page.getByRole('button', { name: 'Add item row' }).click();
     if (await rows.count() !== 3) throw new Error('Add-row control failed');
-    if (await rows.nth(2).getByRole('textbox', { name: 'Row 3: Length', exact: true }).count() !== 1) throw new Error('Cargo field lacks row-specific accessible name');
+    if (await rows.nth(2).getByRole('textbox', { name: 'Row 3: Length (mm)', exact: true }).count() !== 1) throw new Error('Cargo field lacks row-specific accessible name');
     await rows.nth(2).getByRole('button', { name: 'Row 3: Remove cargo row', exact: true }).click();
     if (await rows.count() !== 2) throw new Error('Remove-row control failed');
 

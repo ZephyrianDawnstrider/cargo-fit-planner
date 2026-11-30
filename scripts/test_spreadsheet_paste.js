@@ -31,6 +31,21 @@ test('headerless dimensions require an independent explicit source unit and roun
   assert.equal(parse(mmRow, 'cm', 1, 'mm').parsed[0].length_mm, '60.1');
 });
 
+test('leading decimals equal zero-prefixed decimals without accepting fractional millimetres', () => {
+  for (const [source, input, expected] of [['cm','.5','5'],['m','.005','5'],['m','.5','500']]) {
+    const leading = parse(mmRow.replace('601',input), 'mm', 0, source);
+    const prefixed = parse(mmRow.replace('601','0'+input), 'mm', 0, source);
+    assert.deepEqual(leading, prefixed);
+    assert.equal(leading.parsed[0].length_mm, expected);
+  }
+  assert.equal(parse(header+'\n'+mmRow.replace('601','5.000'), 'mm', 0).parsed[0].length_mm, '5');
+  for (const [input, unit] of [['.5','mm'],['.05','cm'],['.','cm'],['.0','cm']]) {
+    assert.throws(()=>parse(mmRow.replace('601',input), 'mm', 0, unit), /whole number of millimetres/);
+  }
+  assert.throws(()=>parse(mmRow.replace('601','.5 cm'), 'mm', 0, 'cm'), /unit suffixes/);
+  assert.throws(()=>parse(mmRow.replace('601','.5 in'), 'mm', 0, 'cm'), /Imperial dimensions/);
+});
+
 test('explicit header allows reordered exact labels but rejects duplicates and ambiguous units', () => {
   const reordered = header.replace('length_mm\twidth_mm','width_mm\tlength_mm');
   assert.equal(parse(reordered+'\n'+mmRow, 'cm', 0).parsed[0].length_mm,'40');
@@ -71,16 +86,70 @@ test('imperial and mixed units are rejected without partial import or conversion
   assert.throws(()=>checkCsv(csv.replace('601','601 cm')), /CSV row 2, length_mm: .*unit suffixes/);
 });
 
-test('cargo controls announce their current row number without accumulating labels', () => {
-  const makeRow = label => {
+test('cargo controls announce their current row number and dimension unit without accumulating labels', () => {
+  const makeRow = (label, field) => {
     let text = label;
-    const control = {dataset:{}, getAttribute:()=>text, setAttribute:(_,next)=>{text=next;}};
-    return {querySelectorAll:()=>[control], label:()=>text};
+    const cell = {dataset:{}};
+    const control = {dataset:{field}, getAttribute:()=>text, setAttribute:(_,next)=>{text=next;}, closest:()=>cell};
+    return {querySelectorAll:()=>[control], label:()=>text, cell};
   };
-  const rows = [makeRow('Length'), makeRow('Length'), makeRow('Remove cargo row')];
-  labelRows(rows);
-  assert.deepEqual(rows.map(row=>row.label()), ['Row 1: Length','Row 2: Length','Row 3: Remove cargo row']);
+  const rows = [makeRow('Length','length_mm'), makeRow('Length','length_mm'), makeRow('Remove cargo row')];
+  labelRows(rows,'mm');
+  assert.deepEqual(rows.map(row=>row.label()), ['Row 1: Length (mm)','Row 2: Length (mm)','Row 3: Remove cargo row']);
   rows.shift();
-  labelRows(rows);
-  assert.deepEqual(rows.map(row=>row.label()), ['Row 1: Length','Row 2: Remove cargo row']);
+  labelRows(rows,'cm');
+  assert.deepEqual(rows.map(row=>row.label()), ['Row 1: Length (cm)','Row 2: Remove cargo row']);
+  assert.equal(rows[0].cell.dataset.label, 'Length (cm)');
+});
+
+test('paste panel restores the opener to focus when closed and announces disclosure state', () => {
+  const attributes = {};
+  let focused, sourceUnit = 'cm';
+  const elements = Object.fromEntries(['toggle-paste','paste-panel','excel-paste','cancel-paste','paste-source-unit'].map(id=>[id,{
+    setAttribute:(name,value)=>{attributes[name]=value;},
+    addEventListener:(_name,action)=>{elements[id].click=action;},
+    focus:()=>{focused=id;}
+  }]));
+  elements['paste-panel'].hidden=true;
+  Object.defineProperty(elements['paste-source-unit'],'value',{set:value=>{sourceUnit=value;}});
+  const disclosure = template.slice(template.indexOf('  const pasteOpener='), template.indexOf('  function parsePastedCargo('));
+  runInNewContext(disclosure,{document:{getElementById:id=>elements[id]}});
+  elements['toggle-paste'].click();
+  assert.deepEqual([elements['paste-panel'].hidden,focused,attributes['aria-expanded']], [false,'excel-paste','true']);
+  elements['cancel-paste'].click();
+  assert.deepEqual([elements['paste-panel'].hidden,focused,attributes['aria-expanded'],sourceUnit], [true,'toggle-paste','false','']);
+  elements['toggle-paste'].click();
+  elements['toggle-paste'].click();
+  assert.deepEqual([elements['paste-panel'].hidden,focused,attributes['aria-expanded']], [true,'toggle-paste','false']);
+});
+
+test('unit switching changes all cargo labels and measured values, but not the Excel source', () => {
+  const makeField = (field, value) => {
+    const cell = {dataset:{}};
+    return {value,dataset:{field},label:'Length',getAttribute(){return this.label;},setAttribute(_,value){this.label=value;},closest:()=>cell,cell};
+  };
+  const length=makeField('length_mm','601');
+  const width=makeField('width_mm','400');
+  const height=makeField('height_mm','350');
+  const fields={length_mm:length,width_mm:width,height_mm:height};
+  const row={querySelector:query=>fields[query.match(/"([^"]+)"/)[1]],querySelectorAll:()=>[length]};
+  const rowBody={children:[row],querySelectorAll:()=>[row]};
+  const dimensionUnit={value:'mm',dataset:{previous:'mm'}};
+  const customLength={value:'5000'}, source={value:'cm'};
+  const instruction={textContent:'mm'}, heading={dataset:{dimensionHeading:'Inside length'},textContent:'Inside length (mm)'};
+  const document={
+    getElementById:id=>id==='paste-source-unit'?source:id==='custom-inside-length'?customLength:{value:''},
+    querySelectorAll:query=>query==='[data-editor-unit]'?[instruction]:[heading]
+  };
+  const switchUnit=template.slice(template.indexOf('  function setDimensionUnit('),template.indexOf("  dimensionUnit.addEventListener('change'"));
+  const set=runInNewContext(core+switchUnit+'\nsetDimensionUnit',{document,dimensionUnit,rowBody});
+  set('m');
+  assert.deepEqual([length.value,customLength.value,instruction.textContent,heading.textContent,length.cell.dataset.label,length.label,source.value],
+    ['0.601','5','m','Inside length (m)','Length (m)','Row 1: Length (m)','cm']);
+  width.value='4 ft';
+  assert.throws(()=>set('cm'),/Cannot convert/);
+  assert.deepEqual([length.value,customLength.value,instruction.textContent,length.label],['0.601','5','m','Row 1: Length (m)']);
+  width.value='.4';
+  set('mm');
+  assert.deepEqual([length.value,width.value,customLength.value,length.label],['601','400','5000','Row 1: Length (mm)']);
 });

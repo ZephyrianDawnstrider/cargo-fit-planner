@@ -70,7 +70,7 @@
   </style>
 </head>
 <body><a href="#main-content" class="skip-link">Skip to main content</a>
-<header><h1>Cargo Fit Planner</h1><p>Plan a container load from cargo you enter or paste · dimensions in millimetres · weights in kilograms</p></header>
+<header><h1>Cargo Fit Planner</h1><p>Plan a container load from cargo you enter or paste. Editor dimensions: <strong data-editor-unit aria-live="polite">mm</strong>. Results and CSV use millimetres; weights use kilograms.</p></header>
 <main id="main-content" tabindex="-1">
 <p><a class="button secondary" href="{% url 'multi-plan' %}?restore=multi" data-preserve-single-draft>Plan multiple containers</a> <a class="button secondary" href="{% url 'packing-benchmark' %}">See packing benchmark</a></p>
   <div class="hero"><div><strong>Single-container fit planning</strong><span>Choose a dry-box profile, enter gross load units, then review modeled placements and holds.</span></div></div>
@@ -83,11 +83,11 @@
       <span id="sample-feedback" role="status"></span>
     </div>
     <div class="toolbar entry-unit"><label for="dimension-unit">Dimension entry unit (metric only)</label><select id="dimension-unit" aria-describedby="manual-unit-help"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option></select></div>
-    <p class="subtle" id="manual-unit-help">Enter numbers only, all in the selected unit. Convert inches, feet or yards to metric before entering cargo; do not mix units or add suffixes.</p>
+    <p class="subtle" id="manual-unit-help">Enter dimensions as numbers in <strong data-editor-unit>mm</strong>. Convert inches, feet or yards to metric before entering cargo; do not mix units or add suffixes.</p>
     <div class="scroll editor-scroll" tabindex="0" aria-label="Editable cargo rows; scroll horizontally if needed">
-      <table id="cargo-editor"><thead><tr><th>Row</th><th>Item ID</th><th>Name</th><th>Length</th><th>Width</th><th>Height</th><th>Gross weight kg</th><th>Qty</th><th>Dangerous goods</th><th>Temperature control</th><th>More item options</th></tr></thead><tbody id="cargo-rows"></tbody></table>
+      <table id="cargo-editor"><thead><tr><th>Row</th><th>Item ID</th><th>Name</th><th data-dimension-heading="Length">Length (mm)</th><th data-dimension-heading="Width">Width (mm)</th><th data-dimension-heading="Height">Height (mm)</th><th>Gross weight kg</th><th>Qty</th><th>Dangerous goods</th><th>Temperature control</th><th>More item options</th></tr></thead><tbody id="cargo-rows"></tbody></table>
     </div>
-    <div class="toolbar editor-toolbar"><button class="secondary" type="button" id="add-row">Add item row</button><button class="secondary" type="button" id="toggle-paste">Paste Excel rows</button></div>
+    <div class="toolbar editor-toolbar"><button class="secondary" type="button" id="add-row">Add item row</button><button class="secondary" type="button" id="toggle-paste" aria-expanded="false" aria-controls="paste-panel">Paste Excel rows</button></div>
     <section id="paste-panel" class="paste-panel" hidden aria-labelledby="paste-title">
       <h3 id="paste-title">Paste spreadsheet rows</h3>
       <p id="paste-help" class="subtle">Paste tab-separated cells in this order for 9 columns: item ID, name, length, width, height, gross kg, quantity, stackable (true/false), orientation (fixed/yaw). Without a header, explicitly select the unit used for every pasted dimension, independently of the editor unit. The <a href="{% url 'cargo-template' %}">CSV template</a> header uses <code>length_mm</code>, <code>width_mm</code>, <code>height_mm</code>; these override the unit below. Convert imperial values before pasting. Do not mix units or include unit suffixes.</p>
@@ -114,7 +114,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     {% if error %}<div class="error" role="alert"><h3>Could not pack this cargo</h3><p>{{ error }}</p></div>{% endif %}
     {% if validation_errors %}<div class="error" role="alert" aria-labelledby="validation-title"><h3 id="validation-title">Fix the CSV rows below</h3><ul>{% for issue in validation_errors %}<li>{% if issue.row %}Row {{ issue.row }} · {% else %}CSV · {% endif %}{% if issue.field %}{{ issue.field }}: {% endif %}{{ issue.message }}</li>{% endfor %}</ul>{% if validation_errors_truncated %}<p>Only the first 20 errors are shown. Correct these entries and submit again to check for more.</p>{% endif %}</div>{% endif %}
     <fieldset class="profile-card"><legend>Equipment for this pack</legend><label for="container-selector">Packing geometry</label><select id="container-selector" aria-describedby="profile-summary" name="container_id" form="cargo-form">{% for choice in container_choices %}<option value="{{ choice.id }}" data-summary="{{ choice.summary }}" {% if selected_container_id == choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}<option value="custom_dry" data-summary="Enter the measured dimensions and payload below. These values are unverified; actual equipment values govern." {% if selected_container_id == 'custom_dry' %}selected{% endif %}>Custom measured dry freight container · unverified</option></select><p id="profile-summary" class="subtle" role="status">{{ selected_profile.name }} · inside {{ selected_profile.inside_mm.length }} × {{ selected_profile.inside_mm.width }} × {{ selected_profile.inside_mm.height }} mm · door {{ selected_profile.door_mm.width }} × {{ selected_profile.door_mm.height }} mm · {{ selected_profile.max_payload_kg }} kg example payload. Carrier and actual equipment/CSC plate values govern.</p></fieldset>
-    <section id="custom-profile" class="profile-card" {% if selected_container_id != 'custom_dry' %}hidden{% endif %} aria-labelledby="custom-profile-title"><h3 id="custom-profile-title">Custom measured dry freight container</h3><p class="note"><strong>Unverified measurements.</strong> Enter measurements for a closed dry freight container only. Dry-freight trailers, swap bodies, reefers and special equipment need their own family rules and are not accepted here. Enter all dimensions in the selected unit. This does not certify equipment capacity.</p><div class="form-grid"><label>Profile name <input id="custom-name" maxlength="120"></label><label>Inside length <input id="custom-inside-length" inputmode="decimal"></label><label>Inside width <input id="custom-inside-width" inputmode="decimal"></label><label>Inside height <input id="custom-inside-height" inputmode="decimal"></label><label>Door width <input id="custom-door-width" inputmode="decimal"></label><label>Door height <input id="custom-door-height" inputmode="decimal"></label><label>Maximum payload (kg) <input id="custom-payload" inputmode="decimal"></label><label>Measurement source <select id="custom-source-kind"><option value="">Choose…</option><option value="user_measurement">My measurement</option><option value="equipment_plate">Equipment plate</option><option value="carrier_document">Carrier document</option></select></label><label>Source reference <input id="custom-source-reference" maxlength="240" placeholder="Plate label, document title, or note"></label></div><p class="subtle">Custom profiles are marked unverified and are stored only in this submitted result. No equipment lookup is performed.</p></section>
+    <section id="custom-profile" class="profile-card" {% if selected_container_id != 'custom_dry' %}hidden{% endif %} aria-labelledby="custom-profile-title"><h3 id="custom-profile-title">Custom measured dry freight container</h3><p class="note"><strong>Unverified measurements.</strong> Enter measurements for a closed dry freight container only. Dry-freight trailers, swap bodies, reefers and special equipment need their own family rules and are not accepted here. Enter all dimensions in the selected unit. This does not certify equipment capacity.</p><div class="form-grid"><label>Profile name <input id="custom-name" maxlength="120"></label><label><span data-dimension-heading="Inside length">Inside length (mm)</span> <input id="custom-inside-length" inputmode="decimal"></label><label><span data-dimension-heading="Inside width">Inside width (mm)</span> <input id="custom-inside-width" inputmode="decimal"></label><label><span data-dimension-heading="Inside height">Inside height (mm)</span> <input id="custom-inside-height" inputmode="decimal"></label><label><span data-dimension-heading="Door width">Door width (mm)</span> <input id="custom-door-width" inputmode="decimal"></label><label><span data-dimension-heading="Door height">Door height (mm)</span> <input id="custom-door-height" inputmode="decimal"></label><label>Maximum payload (kg) <input id="custom-payload" inputmode="decimal"></label><label>Measurement source <select id="custom-source-kind"><option value="">Choose…</option><option value="user_measurement">My measurement</option><option value="equipment_plate">Equipment plate</option><option value="carrier_document">Carrier document</option></select></label><label>Source reference <input id="custom-source-reference" maxlength="240" placeholder="Plate label, document title, or note"></label></div><p class="subtle">Custom profiles are marked unverified and are stored only in this submitted result. No equipment lookup is performed.</p></section>
     <div class="toolbar editor-toolbar"><button type="submit" form="cargo-form" id="pack-cargo">Pack cargo</button><button type="button" class="secondary" id="copy-cargo-to-multi" data-destination="{% url 'multi-plan' %}?from=single">Copy cargo to multi-container planner</button></div><p class="subtle" id="planner-draft-feedback" role="status"></p>
     <h3>Optional settings and guidance</h3>
     <details><summary>Measurement and stacking guidance</summary><p class="note">Add gross load units one per row, or paste tab-separated rows copied from Excel. Dimensions convert to whole millimetres; gross weight stays in kilograms at 0.001 kg precision. Palletized dimensions and weight include the pallet. “Floor only” prevents stacking this unit above cargo; “can support cargo above” is permission only. A positive rated top-load limit and rating source are also required before any cargo can be stacked on a unit. Blank means unknown, so nothing is placed above it. Up to 100 expanded units per pack.</p>
@@ -259,7 +259,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
 <template id="cargo-row-template"><tr>
   <td data-label="Row"><button type="button" class="secondary remove-row" aria-label="Remove cargo row">Remove</button></td>
   <td data-label="Item ID"><input data-field="item_id" aria-label="Item ID"></td><td data-label="Name"><input data-field="name" aria-label="Cargo name"></td>
-  <td data-label="Length"><input data-field="length_mm" aria-label="Length" inputmode="decimal"></td><td data-label="Width"><input data-field="width_mm" aria-label="Width" inputmode="decimal"></td><td data-label="Height"><input data-field="height_mm" aria-label="Height" inputmode="decimal"></td>
+  <td data-label="Length (mm)"><input data-field="length_mm" data-base-label="Length" aria-label="Length (mm)" inputmode="decimal"></td><td data-label="Width (mm)"><input data-field="width_mm" data-base-label="Width" aria-label="Width (mm)" inputmode="decimal"></td><td data-label="Height (mm)"><input data-field="height_mm" data-base-label="Height" aria-label="Height (mm)" inputmode="decimal"></td>
   <td data-label="Weight (kg)"><input data-field="weight_kg" aria-label="Weight in kilograms" inputmode="decimal"></td><td data-label="Quantity"><input data-field="quantity" aria-label="Quantity" inputmode="numeric" value="1"></td>
   <td data-label="Dangerous goods"><input data-field="is_dg" type="checkbox" aria-label="Dangerous goods; requires manual compliance hold"></td>
   <td data-label="Temperature control"><input data-field="requires_temperature_control" type="checkbox" aria-label="Temperature-controlled cargo; always held for manual review"></td>
@@ -289,22 +289,25 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   const acceptedLoadUnits=['carton_crate','palletized','drum_roll'];
   const lengthFactor={mm:1,cm:10,m:1000};
   function boolValue(value){return ['true','yes','1'].includes(String(value).trim().toLowerCase());}
-  function labelCargoRows(rows=rowBody.children){
+  function labelCargoRows(rows=rowBody.children,unit=dimensionUnit.value){
     [...rows].forEach((row,index)=>{
       for(const control of row.querySelectorAll('[aria-label], summary')){
         const base=control.dataset.baseLabel??control.getAttribute('aria-label')??control.textContent.trim();
         control.dataset.baseLabel=base;
-        control.setAttribute('aria-label',`Row ${index+1}: ${base}`);
+        const isDimension=dimensionFields.includes(control.dataset.field);
+        const label=isDimension?`${base} (${unit})`:base;
+        if(isDimension)control.closest('td').dataset.label=label;
+        control.setAttribute('aria-label',`Row ${index+1}: ${label}`);
       }
     });
   }
   function addRow(values={}) { if(rowBody.children.length>=100)throw new Error('The editor supports at most 100 source rows.');const row=rowTemplate.content.firstElementChild.cloneNode(true);for(const field of columns){const input=row.querySelector(`[data-field="${field}"]`);if(!input)continue;if(booleanColumns.includes(field)){if(values[field]!==undefined)input.checked=boolValue(values[field]);}else if(values[field]!==undefined)input.value=String(values[field]);}row.querySelector('.remove-row').addEventListener('click',()=>{const next=row.nextElementSibling||row.previousElementSibling;row.remove();labelCargoRows();(next||addRow()).querySelector('[data-field=item_id]').focus();});rowBody.appendChild(row);labelCargoRows();return row; }
   function quoteCsv(value){const text=String(value??'');return /[",\r\n]/.test(text)?`"${text.replaceAll('"','""')}"`:text;}
-  function shiftDecimal(text,places){const value=String(text).trim();if(value.length>40||!/^\d+(?:\.\d*)?$/.test(value))return null;const [whole,fraction='']=value.split('.'),digits=whole+fraction;const point=whole.length+places;let out;if(point<=0)out=`0.${'0'.repeat(-point)}${digits}`;else if(point>=digits.length)out=digits+'0'.repeat(point-digits.length);else out=`${digits.slice(0,point)}.${digits.slice(point)}`;let [a,b='']=out.split('.');a=a.replace(/^0+(?=\d)/,'');b=b.replace(/0+$/,'');return b?`${a}.${b}`:a;}
+  function shiftDecimal(text,places){const value=String(text).trim();if(value.length>40||!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value))return null;const [whole,fraction='']=value.split('.'),digits=whole+fraction;const point=whole.length+places;let out;if(point<=0)out=`0.${'0'.repeat(-point)}${digits}`;else if(point>=digits.length)out=digits+'0'.repeat(point-digits.length);else out=`${digits.slice(0,point)}.${digits.slice(point)}`;let [a,b='']=out.split('.');a=a.replace(/^0+(?=\d)/,'');b=b.replace(/0+$/,'');return b?`${a}.${b}`:a;}
   function dimensionUnitError(value){
     const text=String(value).trim();
     if(/(?:in(?:ch(?:es)?)?|ft|feet|foot|yds?|yards?)\.?$|["'″′”’]/i.test(text))return 'Imperial dimensions are not supported. Convert inches, feet or yards to metric first.';
-    if(/^[-+]?\d[\d.,\s]*(?:mm|cm|m|[a-z]+)\.?$/i.test(text))return 'Do not include unit suffixes or mix units. Enter numbers only.';
+    if(/^[-+]?(?:\d|\.\d)[\d.,\s]*(?:mm|cm|m|[a-z]+)\.?$/i.test(text))return 'Do not include unit suffixes or mix units. Enter numbers only.';
     return '';
   }
   function dimensionHeaderError(headers){
@@ -402,8 +405,17 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   });
   document.getElementById('load-csv-rows').addEventListener('click',()=>{try{csvToRows(csvEditor.value);document.getElementById('csv-mode-feedback').textContent='CSV rows loaded into the manual editor. Review and pack.';}catch(error){document.getElementById('csv-mode-feedback').textContent=error.message;}});
   document.getElementById('csv-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;const feedback=document.getElementById('upload-feedback');if(file.size>262144){feedback.textContent='CSV files must be under 256 KiB.';event.target.value='';return;}try{csvEditor.value=await file.text();setCsvMode(`${file.name} loaded. Review the CSV or load its rows into the editor.`);feedback.textContent=`${file.name} loaded. Choose Pack cargo when ready.`;}catch(_){feedback.textContent='The selected file could not be read. Try a UTF-8 CSV file.';}});
-  document.getElementById('toggle-paste').addEventListener('click',()=>{const panel=document.getElementById('paste-panel');panel.hidden=!panel.hidden;if(!panel.hidden)document.getElementById('excel-paste').focus();});
-  document.getElementById('cancel-paste').addEventListener('click',()=>{document.getElementById('paste-panel').hidden=true;document.getElementById('paste-source-unit').value='';});
+  const pasteOpener=document.getElementById('toggle-paste'), pastePanel=document.getElementById('paste-panel');
+  function setPasteOpen(open){
+    pastePanel.hidden=!open;
+    pasteOpener.setAttribute('aria-expanded',String(open));
+    (open?document.getElementById('excel-paste'):pasteOpener).focus();
+  }
+  pasteOpener.addEventListener('click',()=>setPasteOpen(pastePanel.hidden));
+  document.getElementById('cancel-paste').addEventListener('click',()=>{
+    document.getElementById('paste-source-unit').value='';
+    setPasteOpen(false);
+  });
   function parsePastedCargo(text, editorUnit, existingRowCount, sourceUnitChoice='') {
     const firstLine=text.replace(/^\uFEFF/,'').replace(/(?:\r?\n)+$/,'');
     if(!firstLine.trim())throw new Error('Paste at least one row of tab-separated cargo cells.');
@@ -476,7 +488,27 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       field.setAttribute('aria-invalid','true');
     }
   });
-  function setDimensionUnit(newUnit,{includeRows=true}={}){const oldUnit=dimensionUnit.dataset.previous||dimensionUnit.value,place={mm:0,cm:1,m:3},pending=[];if(includeRows)for(const row of rowBody.querySelectorAll('tr'))for(const field of dimensionFields){const input=row.querySelector(`[data-field="${field}"]`);if(input.value!==''){const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);if(converted===null)throw new Error(`Cannot convert the current ${field.replace('_mm','')} value exactly; correct it before changing units.`);pending.push([input,converted]);}}for(const id of ['custom-inside-length','custom-inside-width','custom-inside-height','custom-door-width','custom-door-height']){const input=document.getElementById(id);if(input.value!==''){const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);if(converted===null)throw new Error(`Cannot convert the custom ${id.replace('custom-','').replaceAll('-',' ')} exactly; correct it before changing units.`);pending.push([input,converted]);}}for(const [input,value] of pending)input.value=value;dimensionUnit.value=newUnit;dimensionUnit.dataset.previous=newUnit;}
+  function setDimensionUnit(newUnit,{includeRows=true}={}){
+    const oldUnit=dimensionUnit.dataset.previous||dimensionUnit.value,place={mm:0,cm:1,m:3},pending=[];
+    const queueConversion=(input,name)=>{
+      if(input.value==='')return;
+      const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);
+      if(converted===null)throw new Error(`Cannot convert ${name} exactly; correct it before changing units.`);
+      pending.push([input,converted]);
+    };
+    if(includeRows)for(const row of rowBody.querySelectorAll('tr'))for(const field of dimensionFields){
+      queueConversion(row.querySelector(`[data-field="${field}"]`),`the current ${field.replace('_mm','')} value`);
+    }
+    for(const id of ['custom-inside-length','custom-inside-width','custom-inside-height','custom-door-width','custom-door-height']){
+      queueConversion(document.getElementById(id),`the custom ${id.replace('custom-','').replaceAll('-',' ')}`);
+    }
+    for(const [input,value] of pending)input.value=value;
+    dimensionUnit.value=newUnit;
+    dimensionUnit.dataset.previous=newUnit;
+    document.querySelectorAll('[data-editor-unit]').forEach(label=>{label.textContent=newUnit;});
+    document.querySelectorAll('[data-dimension-heading]').forEach(label=>{label.textContent=`${label.dataset.dimensionHeading} (${newUnit})`;});
+    labelCargoRows();
+  }
   dimensionUnit.addEventListener('change',event=>{try{setDimensionUnit(event.target.value);manualFeedback.hidden=true;}catch(error){dimensionUnit.value=dimensionUnit.dataset.previous||'mm';manualFeedback.textContent=error.message;manualFeedback.hidden=false;}});
   dimensionUnit.dataset.previous='mm';
   const containerSelector=document.getElementById('container-selector'), customPanel=document.getElementById('custom-profile'), customJson=document.getElementById('custom-profile-json');
