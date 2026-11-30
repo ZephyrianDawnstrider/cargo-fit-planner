@@ -32,7 +32,9 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertContains(response, 'id="demo-csv"')
         self.assertContains(response, "Optional vessel and marine conditions")
         self.assertContains(response, "AIS status: unconfigured")
-        self.assertContains(response, "AISStream developer docs")
+        self.assertNotContains(response, 'id="vessel-search-form"')
+        self.assertContains(response, 'id="ship-directory-form"')
+        self.assertContains(response, 'id="external-vessel-form"')
         self.assertContains(response, "Preview appears after packing")
 
     def test_basic_cargo_and_pack_controls_precede_optional_sections(self):

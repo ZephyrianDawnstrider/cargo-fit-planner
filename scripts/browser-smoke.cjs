@@ -69,8 +69,13 @@ async function main() {
     if (await rows.nth(2).locator('[data-field="length_mm"]').inputValue() !== '60.1') throw new Error('Explicit mm paste was not converted exactly to cm');
     await pasteField.fill('CM-PASTE\tCarton\t60.1\t40\t35\t18\t1\tfalse\tfixed');
     await addPaste.click();
+    if (await rows.count() !== 3 || !(await page.locator('#paste-feedback').innerText()).includes('No unit was assumed')) throw new Error('Headerless paste did not require a source unit');
+    const pasteUnit = page.locator('#paste-source-unit');
+    if (await pasteUnit.inputValue() !== '') throw new Error('Paste unit must start blank');
+    await pasteUnit.selectOption('cm');
+    await addPaste.click();
     if (await rows.nth(3).locator('[data-field="length_mm"]').inputValue() !== '60.1') throw new Error('Headerless paste did not preserve selected cm values');
-    if (await page.locator('#paste-dimension-unit').textContent() !== 'cm') throw new Error('Paste help did not disclose selected unit');
+    if (await pasteUnit.inputValue() !== '') throw new Error('Successful paste did not clear source confirmation');
     await pasteField.fill(header.replace('width_mm', 'width_cm') + '\n' + mmRow);
     await addPaste.click();
     if (await rows.count() !== 4 || !(await page.locator('#paste-feedback').innerText()).includes('The header is invalid')) throw new Error('Invalid header changed rows or lacked a clear error');
@@ -81,7 +86,8 @@ async function main() {
 
     await page.getByRole('button', { name: 'Add item row' }).click();
     if (await rows.count() !== 3) throw new Error('Add-row control failed');
-    await rows.nth(2).getByRole('button', { name: 'Remove cargo row' }).click();
+    if (await rows.nth(2).getByRole('textbox', { name: 'Row 3: Length', exact: true }).count() !== 1) throw new Error('Cargo field lacks row-specific accessible name');
+    await rows.nth(2).getByRole('button', { name: 'Row 3: Remove cargo row', exact: true }).click();
     if (await rows.count() !== 2) throw new Error('Remove-row control failed');
 
     await unit.selectOption('m');
