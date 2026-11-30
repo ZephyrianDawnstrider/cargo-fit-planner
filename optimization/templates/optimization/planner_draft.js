@@ -78,6 +78,14 @@
   if ((!copying && !restoring) || document.getElementById('multi-submitted-result')) return;
   const manifest = read(copying ? copyKey : multiKey);
   if (manifest !== null && byteLength(manifest) <= maxBytes) {
+    const savedMulti = copying ? read(multiKey) : null;
+    if (savedMulti !== null && savedMulti !== manifest && byteLength(savedMulti) <= maxBytes &&
+        !window.confirm('Replace the saved multi-container cargo list with cargo copied from the single-container planner? Choose Cancel to keep your saved list.')) {
+      target.value = savedMulti;
+      target.dispatchEvent(new Event('input', {bubbles: true}));
+      feedback.textContent = 'Copy canceled. Your saved multi-container cargo list was kept.';
+      return;
+    }
     target.value = manifest;
     target.dispatchEvent(new Event('input', {bubbles: true}));
     feedback.textContent = copying

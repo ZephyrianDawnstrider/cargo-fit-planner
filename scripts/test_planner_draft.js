@@ -10,9 +10,10 @@ function control(value='') {
     dispatchEvent(event){this.clicks.push(event.type);}};
 }
 const click = {button:0,preventDefault(){this.prevented=true;}};
-function page(storage, search, {single=false, result=false, blocked=false}={}) {
+function page(storage, search, {single=false, result=false, blocked=false, confirmReplacement=true}={}) {
   const feedback=control(), button=single?control():null, csv=control(single?'':'sample'), link=control(), unit=control('cm'), mode=control('manual');
   let assigned=null, restored=null;
+  const prompts=[];
   if(button) button.dataset.destination='/multi/?from=single';
   const context={
     document:{
@@ -22,14 +23,14 @@ function page(storage, search, {single=false, result=false, blocked=false}={}) {
       })[id]??null;},
       querySelector:()=>link, querySelectorAll:()=>[link],
     },
-    window:{location:{search,assign(value){assigned=value;}}},
+    window:{location:{search,assign(value){assigned=value;}},confirm(message){prompts.push(message);return confirmReplacement;}},
     sessionStorage:{getItem(key){return storage.get(key)??null;},setItem(key,value){if(blocked)throw Error('blocked');storage.set(key,value);}},
     URLSearchParams, TextEncoder, Event, rowBody:{rows:[{querySelector:()=>({value:'OWN'})}]}, columns:['item_id'], booleanColumns:[],
     sourceMode:mode, dimensionUnit:unit, csvEditor:csv, manualCsv:()=>'item_id\nOWN\n', setManualRows:rows=>{restored=rows;},
     setCsvMode:()=>{},
   };
   vm.runInNewContext(script,context);
-  return {button, feedback, csv, link, unit, assigned:()=>assigned, restored:()=>restored};
+  return {button, feedback, csv, link, unit, assigned:()=>assigned, restored:()=>restored, prompts};
 }
 test('explicit copy keeps the source draft and restores receiver without submitting',()=>{
   const storage=new Map();
@@ -56,4 +57,29 @@ test('storage refusal keeps original draft in place',()=>{
   single.button.click();
   assert.equal(single.assigned(),null);
   assert.match(single.feedback.textContent,/current list is unchanged/);
+});
+test('canceled replacement restores the old draft and leaves it stored',()=>{
+  const previous='item_id\nMULTI\n';
+  const copied='item_id\nSINGLE\n';
+  const storage=new Map([['cargo-fit-multi-draft-v1',previous],['cargo-fit-multi-copy-v1',copied]]);
+  const opened=page(storage,'?from=single',{confirmReplacement:false});
+  assert.deepEqual(opened.prompts,['Replace the saved multi-container cargo list with cargo copied from the single-container planner? Choose Cancel to keep your saved list.']);
+  assert.equal(opened.csv.value,previous);
+  assert.equal(storage.get('cargo-fit-multi-draft-v1'),previous);
+  assert.equal(storage.get('cargo-fit-multi-copy-v1'),copied);
+  assert.match(opened.feedback.textContent,/Copy canceled/);
+});
+test('confirmed distinct copy applies, but identical or ordinary restores need no prompt',()=>{
+  const previous='item_id\nMULTI\n';
+  const copied='item_id\nSINGLE\n';
+  const storage=new Map([['cargo-fit-multi-draft-v1',previous],['cargo-fit-multi-copy-v1',copied]]);
+  const confirmed=page(storage,'?from=single');
+  assert.equal(confirmed.prompts.length,1);
+  assert.equal(confirmed.csv.value,copied);
+  assert.equal(storage.get('cargo-fit-multi-draft-v1'),previous);
+  assert.equal(page(storage,'?restore=multi').prompts.length,0);
+  storage.set('cargo-fit-multi-draft-v1',copied);
+  const identical=page(storage,'?from=single');
+  assert.equal(identical.prompts.length,0);
+  assert.equal(identical.csv.value,copied);
 });

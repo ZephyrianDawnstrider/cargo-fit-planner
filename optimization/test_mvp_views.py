@@ -38,7 +38,7 @@ class CargoMvpViewTests(SimpleTestCase):
     def test_basic_cargo_and_pack_controls_precede_optional_sections(self):
         html = self.client.get(reverse("upload")).content.decode()
         self.assertLess(html.index('id="cargo-editor"'), html.index('id="pack-cargo"'))
-        self.assertLess(html.index('id="pack-cargo"'), html.index("Equipment and optional settings"))
+        self.assertLess(html.index('id="pack-cargo"'), html.index("Optional settings and guidance"))
         self.assertLess(html.index('id="pack-cargo"'), html.index("Editable freight quote (optional)"))
         self.assertLess(html.index('data-field="weight_kg"'), html.index("More item options:"))
         self.assertLess(html.index('data-field="is_dg"'), html.index("More item options:"))
