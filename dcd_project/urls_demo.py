@@ -2,10 +2,11 @@
 
 from django.urls import path
 
-from optimization import mvp_views, multi_views
+from optimization import benchmark_views, mvp_views, multi_views
 from optimization.vessel_directory import name_directory
 
 urlpatterns = [
+    path("benchmark/", benchmark_views.index, name="packing-benchmark"),
     path("multi/", multi_views.index, name="multi-plan"),
     path("multi/export/json/", multi_views.export_json, name="multi-export-json"),
     path("multi/export/csv/", multi_views.export_csv, name="multi-export-csv"),

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packing demo | Cargo Fit Planner</title>
+<style>
+:root{color:#233644;background:#edf3f6;font:16px/1.55 system-ui,sans-serif}
+body{margin:0}header{background:#17394a;color:#fff;padding:18px max(18px,calc((100vw - 920px)/2))}
+header a{color:#fff}main{max-width:920px;margin:auto;padding:14px 18px 40px}h1,h2{line-height:1.15;margin:12px 0}
+section{background:#fff;border:1px solid #cfdae2;border-left:4px solid #2a8994;border-radius:8px;padding:14px 18px;margin:15px 0}
+table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}caption{text-align:left}
+th,td{padding:7px 8px;border-bottom:1px solid #dce3e9}tbody th{font-weight:600}.scroll{overflow:auto}
+small{color:#486270}summary{cursor:pointer;margin-top:10px}
+</style></head>
+<body><header><a href="{% url 'upload' %}">Cargo Fit Planner</a></header>
+<main>
+<h1>Packing benchmark demo</h1>
+<p>Change only the order in which crates reach the same placement engine. Compare the current largest-volume-first rule with a trial that prioritizes the largest floor footprint. Both get the same two-container limit and the same candidate search budget.</p>
+<p><strong>Three invented cases.</strong> Chosen to illustrate a win, a loss and a tie; they do not establish which method wins on real shipments. Each crate is 80 kg, can rotate upright and must stay on the floor. Both methods use the same published example 20 ft dry container. The trial does not change the planner’s default.</p>
+{% for example in examples %}
+<section>
+<h2>{{ example.name }} · {{ example.total }} crates</h2>
+<div class="scroll" tabindex="0" aria-label="Results for {{ example.name }}"><table>
+<thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Remaining</th><th scope="col">Containers</th><th scope="col">Candidate checks</th></tr></thead>
+<tbody>{% for row in example.results %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.placed }}</td><td>{{ row.remaining }}</td><td>{{ row.containers }}</td><td>{{ row.checks }}</td></tr>{% endfor %}</tbody>
+</table></div>
+<small>Both outputs passed the app's placement validator. Candidate checks measure search work, not elapsed time.</small>
+<details><summary>Show input dimensions (L × W × H in mm)</summary><ol>{% for l,w,h in example.dimensions %}<li>{{ l }} × {{ w }} × {{ h }}</li>{% endfor %}</ol></details>
+</section>
+{% endfor %}
+<p>This compares geometry and declared constraints only. It is not proof of optimal packing or approval for loading or transport.</p>
+<p><a href="{% url 'multi-plan' %}">Open the successive-container planner</a></p>
+</main></body></html>

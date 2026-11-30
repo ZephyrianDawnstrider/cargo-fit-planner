@@ -17,7 +17,7 @@ NOTICE = ('Sequential identical-equipment packing heuristic, not a minimum-conta
 
 
 def pack_multiple(items, container_id='20std', *, custom_profile=None, max_containers=2,
-                  allocation=None, allowances=None):
+                  allocation=None, allowances=None, _item_order="volume"):
     if type(max_containers) is not int or not 1 <= max_containers <= MAX_CONTAINERS:
         raise ValueError('max_containers must be an integer from 1 to 5')
     if allocation is not None:
@@ -34,13 +34,14 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
     loads, final_unplaced = [], []
     budget = [MAX_CANDIDATE_CHECKS_PER_PACK]
     stop_reason = 'all_eligible_cargo_placed'
+    order_options = {} if _item_order == "volume" else {"_item_order": _item_order}
     while pending and len(loads) < max_containers:
         if positive:
             transformed, profile = _transform(pending, container, config)
-            packed = pack_items(transformed, 'custom_dry', custom_profile=profile, _candidate_budget=budget)
+            packed = pack_items(transformed, 'custom_dry', custom_profile=profile, _candidate_budget=budget, **order_options)
             packed = _restore(packed, pending, container, config)
         else:
-            packed = pack_items(pending, container_id, custom_profile=custom_profile, _candidate_budget=budget)
+            packed = pack_items(pending, container_id, custom_profile=custom_profile, _candidate_budget=budget, **order_options)
         retry = []
         for unit in packed['unplaced']:
             # A cumulative per-load payload limit may be solved in a new load;

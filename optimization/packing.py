@@ -667,7 +667,8 @@ def _mass_distribution(placed: list[dict[str, Any]], container: dict[str, Any]) 
 
 def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
                custom_profile: dict[str, Any] | None = None,
-               _candidate_budget: list[int] | None = None) -> dict[str, Any]:
+               _candidate_budget: list[int] | None = None,
+               _item_order: str = "volume") -> dict[str, Any]:
     """Pack eligible units for one selected dry container profile.
 
     Dangerous-goods units are retained as manual-compliance holds and never
@@ -682,7 +683,10 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
             raise ValueError("custom_profile may only be supplied with container_id='custom_dry'")
         container = _resolve_container(container_id)
     normalized = _validate_items(items)
+    if _item_order not in {"volume", "footprint"}:
+        raise ValueError("Unknown packing order")
     normalized.sort(key=lambda item: (
+        -(item["length_mm"] * item["width_mm"]) if _item_order == "footprint" else 0,
         -(item["length_mm"] * item["width_mm"] * item["height_mm"]),
         -item["weight_kg"], item["item_id"],
     ))

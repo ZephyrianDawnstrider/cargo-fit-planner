@@ -2,6 +2,10 @@
 
 This project includes a database-free deterministic cargo-planning workflow. Enter items in the editable row grid, paste tab-separated columns copied from Excel, or use the advanced CSV import/editor. Select one of three published dry-container examples or enter measurements and provenance for an explicitly unverified closed dry freight container. The heuristic expands quantities to stable item IDs and shows placements, remaining cargo, an isometric view, and CSV/JSON exports. Dangerous goods are withheld for manual review; a geometry result is not operational approval, and the supported profile examples are not a universal equipment catalogue or optimization claim.
 
+## Reproduce the packing benchmark
+
+[Open the benchmark](https://cargo-fit-planner.onrender.com/benchmark/) from the planner's **See packing benchmark** link, or run `python -m optimization.benchmark` for dimensions, counts, search checks and a local single-sample packing time. Three deliberately contrasting synthetic fixtures compare volume-first and footprint-first order under the same two-container cap and per-method search budget. The existing validator rechecks each method's output. The examples demonstrate why the trial is not a global replacement: it wins one case, loses one, and ties one. Runtime is environment-dependent; candidate checks describe work rather than milliseconds. No user data, model/API, dispatch approval or global optimality claim.
+
 ## Current released workflow — 2026-11-17
 
 Production through PR11 is commit `922dc96636ee08021224a76b40a62874cb23c733` on the existing Free service. It includes orbitable translucent-container geometry, validated manual moves, customer quotas/regions, measured allowances, declared rated stacking, explicit DG/temperature holds, and identity-only Wikidata name lookup with an external VesselFinder link. It does not provide live AIS positions or operational safety approval. PR11 was verified with 232 Python tests, two Node suites, and real multi-name browser checks. Older dated deployment and test counts below are historical, not current readiness claims.
