@@ -15,7 +15,7 @@ from .pricing import RATE_FIELDS, quote_fields, estimate
 from . import mvp_views as single
 
 INPUT_FIELDS = ('cargo_csv', 'container_id', 'max_containers', 'custom_profile_json',
-                'allowances_json', *single.SHIPMENT_FIELDS, *RATE_FIELDS)
+                'allowances_json', 'packing_watch', *single.SHIPMENT_FIELDS, *RATE_FIELDS)
 
 
 def _plan(data):
@@ -40,7 +40,12 @@ def _plan(data):
     shipment, quote = single._shipment_data(data), quote_fields(data)
     allowances = single._allowances_data(data)
     from .multi_container import pack_multiple
-    result = pack_multiple(items, container_id=container_id, custom_profile=custom,
+    from .packing_watch import pack_with_watch
+    watch = data.get('packing_watch', '')
+    if watch not in ('', 'on'):
+        raise ValueError('Invalid packing watcher selection.')
+    solver = pack_with_watch if watch == 'on' else pack_multiple
+    result = solver(items, container_id=container_id, custom_profile=custom,
                            max_containers=int(limit), allowances=allowances)
     single._with_unverified_floor_checks(result)
     result['shipment'] = shipment

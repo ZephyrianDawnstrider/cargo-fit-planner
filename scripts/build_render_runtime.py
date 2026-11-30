@@ -24,6 +24,7 @@ ALLOWLIST = (
     "optimization/multi_views.py",
     "optimization/multi_container.py",
     "optimization/packing.py",
+    "optimization/packing_watch.py",
     "optimization/manual_layout.py",
     "optimization/allocation.py",
     "optimization/allowances.py",

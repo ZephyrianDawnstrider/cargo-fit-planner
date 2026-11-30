@@ -4,6 +4,7 @@ from time import perf_counter_ns
 
 from .manual_layout import validate_manual_layout
 from .multi_container import pack_multiple
+from .packing_watch import pack_with_watch
 
 METHODS = (("volume", "Volume-first (current)"),
            ("footprint", "Footprint-first (trial)"))
@@ -52,7 +53,8 @@ def run_method(items, method):
 
 def run_examples():
     return [dict(name=name, total=len(dims), dimensions=dims,
-                 results=[dict(label=label, **run_method(fixture(dims), method)) for method, label in METHODS])
+                 results=[dict(label=label, **run_method(fixture(dims), method)) for method, label in METHODS],
+                 watcher=pack_with_watch(fixture(dims))["watcher"])
             for name, dims in CASES]
 
 

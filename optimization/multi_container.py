@@ -17,7 +17,8 @@ NOTICE = ('Sequential identical-equipment packing heuristic, not a minimum-conta
 
 
 def pack_multiple(items, container_id='20std', *, custom_profile=None, max_containers=2,
-                  allocation=None, allowances=None, _item_order="volume"):
+                  allocation=None, allowances=None, _item_order="volume",
+                  _max_candidate_checks=None):
     if type(max_containers) is not int or not 1 <= max_containers <= MAX_CONTAINERS:
         raise ValueError('max_containers must be an integer from 1 to 5')
     if allocation is not None:
@@ -32,7 +33,11 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
     originals = {p['item_id']: p for p in original}
     pending = original
     loads, final_unplaced = [], []
-    budget = [MAX_CANDIDATE_CHECKS_PER_PACK]
+    if _max_candidate_checks is None:
+        _max_candidate_checks = MAX_CANDIDATE_CHECKS_PER_PACK
+    if type(_max_candidate_checks) is not int or not 0 <= _max_candidate_checks <= MAX_CANDIDATE_CHECKS_PER_PACK:
+        raise ValueError('Invalid candidate budget')
+    budget = [_max_candidate_checks]
     stop_reason = 'all_eligible_cargo_placed'
     order_options = {} if _item_order == "volume" else {"_item_order": _item_order}
     while pending and len(loads) < max_containers:
@@ -92,9 +97,9 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
     placed = [p for load in loads for p in load['placed']]
     result = {'container': deepcopy(container), 'loads': loads, 'unplaced': final_unplaced,
               'readiness': hold['readiness'],
-              'planning': {'notice': NOTICE, 'requested_container_limit': max_containers,
-                           'used_containers': len(loads), 'candidate_budget': MAX_CANDIDATE_CHECKS_PER_PACK,
-                           'candidate_checks_used': MAX_CANDIDATE_CHECKS_PER_PACK-budget[0],
+              'planning': {'notice': NOTICE.replace('100000-candidate', f'{_max_candidate_checks}-candidate'), 'requested_container_limit': max_containers,
+                           'used_containers': len(loads), 'candidate_budget': _max_candidate_checks,
+                           'candidate_checks_used': _max_candidate_checks-budget[0],
                            'stop_reason': stop_reason},
               'totals': {'input_count': len(original), 'placed_count': len(placed),
                          'unplaced_count': len(final_unplaced),
