@@ -177,7 +177,7 @@ def _export(request, kind):
                       'equipment_json', 'planning_envelope_json', 'allowances_json', 'planning_notice',
                       'floor_concentrated_load_check', 'forklift_axle_load_check', 'unverified_checks_notice',
                       'special_handling_review_notice', 'whole_container_estimate', 'cost_currency', 'cost_status',
-                      'quote_json', 'pricing_notice', *single.SHIPMENT_FIELDS, *MULTI_CSV_PLANNING_FIELDS]
+                      'quote_json', 'pricing_notice', *single.SHIPMENT_FIELDS, *MULTI_CSV_PLANNING_FIELDS, 'loading_path_notice']
             out = io.StringIO(newline='')
             writer = csv.DictWriter(out, fieldnames=fields, extrasaction='ignore')
             writer.writeheader()
@@ -204,13 +204,14 @@ def _export(request, kind):
                 for item in load['placed']:
                     writer.writerow(single._safe_csv_row({**item, **common, 'load_number': load['load_number'],
                         'status': 'placed', 'reason': '',
+                        'loading_path_notice': load['loading_preview']['notice'],
                         'planning_envelope_json': json.dumps(item.get('planning_envelope_mm', {})),
                         'allowances_json': json.dumps(load.get('allowances', {}), ensure_ascii=False),
                         'cost_currency': load['pricing']['currency'], 'cost_status': load['pricing']['status']}))
             for item in result['unplaced']:
                 writer.writerow(single._safe_csv_row({**item, **common, 'load_number': '', 'status': 'unplaced',
                     'allowances_json': json.dumps(single._allowances_data(request.POST) or {}),
-                    'cost_status': 'unpriced'}))
+                    'cost_status': 'unpriced', 'loading_path_notice': 'No loading sequence for unassigned cargo.'}))
             content, mime = out.getvalue(), 'text/csv; charset=utf-8'
         response = HttpResponse(content, content_type=mime)
         response['Content-Disposition'] = f'attachment; filename="{filename}"'

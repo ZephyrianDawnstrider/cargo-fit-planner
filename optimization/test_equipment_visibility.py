@@ -28,3 +28,11 @@ class EquipmentVisibilityTests(SimpleTestCase):
         self.assertIn('inside 12032 × 2350 × 2697 mm', html)
         self.assertIn('id="custom-profile"', html)
         self.assertLess(html.index('id="custom-profile"'), html.index('id="pack-cargo"'))
+
+    def test_cargo_template_tab_order_puts_remove_after_editable_fields(self):
+        html = self.client.get('/').content.decode()
+        row = html.split('<template id="cargo-row-template">', 1)[1].split('</template>', 1)[0]
+        self.assertLess(row.index('data-field="item_id"'), row.index('data-field="quantity"'))
+        self.assertLess(row.rindex('data-field='), row.index('class="secondary remove-row"'))
+        self.assertEqual(row.count('class="secondary remove-row"'), 1)
+        self.assertIn('rowTemplate.content.firstElementChild.cloneNode(true)', html)

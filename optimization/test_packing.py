@@ -48,6 +48,20 @@ class PackingTests(unittest.TestCase):
         self.assertEqual(over_limit["totals"]["placed_weight_kg"], 14100.125)
         self.assertEqual(over_limit["unplaced"][0]["reason"], "payload_limit")
 
+    def test_custom_payload_boundary_uses_exact_grams(self):
+        profile = {"name": "Test equipment", "inside_mm": {"length": 6000, "width": 2300, "height": 2400},
+                   "door_mm": {"width": 2250, "height": 2200}, "max_payload_kg": 8200.005,
+                   "dimensions_source": {"kind": "carrier_document", "reference": "Synthetic specification"}}
+        for weight, placed in ((4100.005, 2), (4100.006, 1)):
+            with self.subTest(weight=weight):
+                result = pack_items([item("A", weight=4100), item("B", weight=weight)],
+                                    "custom_dry", custom_profile=profile)
+                self.assertEqual(result["totals"]["placed_count"], placed)
+                if placed == 2:
+                    self.assertEqual(result["totals"]["placed_weight_kg"], 8200.005)
+                else:
+                    self.assertEqual(result["unplaced"][0]["reason"], "payload_limit")
+
     def test_direct_unit_count_limit(self):
         with self.assertRaisesRegex(ValueError, "100-unit limit"):
             pack_items([item(f"i{i}") for i in range(101)])

@@ -1,3 +1,6 @@
+import csv
+import io
+import json
 from copy import deepcopy
 from django.test import SimpleTestCase
 from django.urls import reverse
@@ -40,6 +43,38 @@ class PricingTests(SimpleTestCase):
         self.assertEqual(export.json()['pricing']['quote']['rate_source'],'Synthetic test quote')
         self.assertIn('mass_distribution',export.json())
         self.assertContains(self.client.post(reverse('export-csv'),data),'whole_load_cost_estimate')
+    def test_generic_custom_box_quote_remains_unpriced_in_exports(self):
+        data = {'cargo_csv': DEMO_CSV, **self.shipment, **self.quote,
+                'container_id': 'custom_dry', 'rate_container_id': 'custom_dry', 'max_containers': '2'}
+        for name, length, height, payload in (('Box A', 5900, 2300, 28000), ('Box B', 12000, 2600, 32000)):
+            with self.subTest(equipment=name):
+                data['custom_profile_json'] = json.dumps({
+                    'name': name, 'inside_mm': {'length': length, 'width': 2300, 'height': height},
+                    'door_mm': {'width': 2200, 'height': 2100}, 'max_payload_kg': payload,
+                    'dimensions_source': {'kind': 'equipment_plate', 'reference': name},
+                })
+                single = self.client.post('/export/json/', data)
+                self.assertEqual(single.status_code, 200, single.content)
+                self.assertGreater(len(single.json()['placed']), 0)
+                self.assertIsNone(single.json()['pricing']['amount'])
+                self.assertIn('specific measured box', single.json()['pricing']['reason'])
+
+                multi = self.client.post('/multi/export/json/', data)
+                self.assertEqual(multi.status_code, 200, multi.content)
+                plan = multi.json()
+                self.assertTrue(plan['loads'])
+                self.assertIsNone(plan['pricing']['amount'])
+                self.assertTrue(all(load['pricing']['status'] == 'unpriced' and
+                                    load['pricing']['amount'] is None for load in plan['loads']))
+
+                for url, amount_key in (('/export/csv/', 'whole_load_cost_estimate'),
+                                        ('/multi/export/quotes/', 'whole_container_estimate')):
+                    export = self.client.post(url, data)
+                    self.assertEqual(export.status_code, 200, export.content)
+                    rows = list(csv.DictReader(io.StringIO(export.content.decode())))
+                    self.assertTrue(rows)
+                    self.assertTrue(all(row['cost_status'] == 'unpriced' and not row[amount_key] for row in rows))
+
     def test_invalid_quote_is_error_and_never_exported(self):
         data={'cargo_csv':DEMO_CSV,**self.shipment,**self.quote,'rate_amount':'NaN'}
         self.assertContains(self.client.post(reverse('upload'),data),'Quoted amount must')

@@ -89,6 +89,12 @@ class MultiViewsTests(SimpleTestCase):
         self.assertEqual(len(rows),3);self.assertEqual(len({r['item_id'] for r in rows}),3)
         self.assertEqual([r['load_number'] for r in rows],['1','2',''])
         self.assertEqual(rows[-1]['status'],'unplaced')
+        for row, load in zip(rows[:2], result['loads']):
+            self.assertIn('Real access', row['loading_path_notice'])
+            self.assertEqual(row['loading_path_notice'], load['loading_preview']['notice'])
+            self.assertEqual(row['loading_path_status'], load['loading_preview']['status'])
+        self.assertEqual(rows[-1]['loading_path_notice'], 'No loading sequence for unassigned cargo.')
+
         for row in rows:
             self.assertEqual(row['floor_concentrated_load_check'],'UNVERIFIED')
             self.assertIn('Freight is not an item charge',row['pricing_notice'])
@@ -109,7 +115,7 @@ class MultiViewsTests(SimpleTestCase):
                 result_csv = self.client.post('/multi/export/csv/', data)
                 self.assertEqual(result_csv.status_code, 200)
                 reader = csv.DictReader(io.StringIO(result_csv.content.decode()))
-                self.assertEqual(reader.fieldnames[-len(expected_fields):], expected_fields)
+                self.assertEqual(reader.fieldnames[-len(expected_fields)-1:], expected_fields + ['loading_path_notice'])
                 watcher = result.get('watcher', {})
                 expected = [
                     result['planning']['stop_reason'], selected, status,

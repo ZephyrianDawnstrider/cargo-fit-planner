@@ -19,9 +19,9 @@
 {% if not loading_demo and not result and not error %}
 <div class="quick-start"><p><strong>First time?</strong> See how 10 example crates load, one at a time.</p><p><a class="preview-action" href="{% url 'multi-plan' %}?demo=loading">Try the loading demo</a></p></div>
 {% endif %}
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p id="multi-plan-error" class="error" role="alert" tabindex="-1" autofocus>{{ error }}</p>{% endif %}
 <form id="multi-plan-form" method="post" action="{% url 'multi-plan' %}">{% csrf_token %}
-{% if loading_demo %}<div class="quick-start"><p>10 example crates and a limit of two containers are ready. Plan the demo, then open the preview to see the numbered loading order.</p><button type="submit" autofocus>Plan the demo</button></div>
+{% if loading_demo %}<div class="quick-start"><p>10 example crates and a limit of two containers are ready. Plan the demo, then open the preview to see the numbered loading order.</p><button type="submit"{% if not error %} autofocus{% endif %}>Plan the demo</button></div>
 <details class="demo-cargo"{% if error %} open{% endif %}><summary>View or edit demo cargo and settings</summary>{% endif %}
 <div class="grid"><label>Container size and type (same for every load)<select name="container_id">{% for p in profiles %}<option value="{{ p.id }}" {% if snapshot.container_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="custom_dry" {% if snapshot.container_id == 'custom_dry' %}selected{% endif %}>Custom measured closed dry box · unverified</option></select></label>
 <label>Maximum containers (1–5)<input name="max_containers" type="number" min="1" max="5" step="1" required value="{{ snapshot.max_containers }}"></label></div>
@@ -33,7 +33,7 @@
 <label>Allowance JSON (optional)<textarea name="allowances_json" rows="3" maxlength="2048" spellcheck="false">{{ snapshot.allowances_json }}</textarea></label>
 <p class="muted">Allowed keys: dimension_tolerance_mm, horizontal_gap_mm, wall_clearance_mm, roof_clearance_mm, door_clearance_mm, source_reference. Values are whole millimetres 0–100; positive values require a source. These are software bounds, not recommended physical clearances.</p></details>
 <details><summary>Shipment references and optional scoped freight quote</summary><div class="grid">{% for field in shipment_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div>
-<p>No current market rate is assumed. One entered quote is applied separately to every used container, only when its equipment, route and dates match. Use equipment ID <code>20std</code>, <code>40std</code>, <code>40hc</code> or <code>custom_dry</code>; rate basis <code>trip</code>, <code>tonne</code> or <code>m3</code>. A trip rate is charged once per used container in this estimate, not once for the whole manifest.</p>
+<p>No current market rate is assumed. One entered quote is applied separately to every used container, only when its equipment, route and dates match. Use equipment ID <code>20std</code>, <code>40std</code>, <code>40hc</code>; rate basis <code>trip</code>, <code>tonne</code> or <code>m3</code>. A trip rate is charged once per used container in this estimate, not once for the whole manifest. Measured custom boxes remain unpriced because quotes cannot be matched to a specific measured box.</p>
 <div class="grid">{% for field in quote_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div></details>
 <p><label><input style="width:auto" type="checkbox" name="packing_watch" value="on" {% if snapshot.packing_watch == 'on' %}checked{% endif %}> Try packing more units</label> <span class="muted">Runs one bounded comparison when you submit. It may use more containers, up to your limit.</span></p>
 <button type="submit">{% if loading_demo %}Plan with these settings{% else %}Plan containers{% endif %}</button>{% if loading_demo %}</details>{% endif %}</form></section>
@@ -106,5 +106,19 @@
 {% endif %}
 {% if result.loads %}<script>{% include "optimization/loading_playback.js" %}</script>{% endif %}
 {% if result %}<script>{% include "optimization/multi_submitted_result.js" %}</script>{% endif %}
+{% if error %}<script>
+(() => {
+  const error = document.getElementById('multi-plan-error');
+  const form = document.getElementById('multi-plan-form');
+  error.focus();
+  const clearStaleError = () => {
+    error.hidden = true;
+    form.removeEventListener('input', clearStaleError);
+    form.removeEventListener('change', clearStaleError);
+  };
+  form.addEventListener('input', clearStaleError);
+  form.addEventListener('change', clearStaleError);
+})();
+</script>{% endif %}
 <script>{% include "optimization/planner_draft.js" %}</script>
 </main></body></html>

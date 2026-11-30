@@ -714,6 +714,7 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
     placed: list[dict[str, Any]] = []
     unplaced: list[dict[str, Any]] = []
     payload_grams = 0
+    max_payload_grams = int(round(container["max_payload_kg"] * 1000))
     if _candidate_budget is not None and (
             not isinstance(_candidate_budget, list) or len(_candidate_budget) != 1
             or type(_candidate_budget[0]) is not int
@@ -734,7 +735,7 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
             unplaced.append({**item, "reason": "payload_limit"})
             continue
         item_grams = int(round(item["weight_kg"] * 1000))
-        if payload_grams + item_grams > container["max_payload_kg"] * 1000:
+        if payload_grams + item_grams > max_payload_grams:
             unplaced.append({**item, "reason": "payload_limit"})
             continue
         if not _fits_door_and_container(item, container):

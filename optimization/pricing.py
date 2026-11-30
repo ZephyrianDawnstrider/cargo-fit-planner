@@ -62,6 +62,8 @@ def estimate(result, shipment, fields):
         raise ValueError('Quote validity end must not precede its start.')
     if quote['rate_container_id'] != result['container']['id']:
         return {**base, 'reason': 'Quote equipment does not match the packed equipment.'}
+    if result['container']['id'] == 'custom_dry':
+        return {**base, 'reason': 'Custom equipment is unpriced because a quote cannot be matched to a specific measured box.'}
     if any(quote['rate_'+key].casefold() != shipment.get(key,'').strip().casefold() for key in ('origin','destination')):
         return {**base, 'reason': 'Quote route does not match shipment origin/destination.'}
     if not dates['rate_valid_from'] <= dates['rate_shipment_date'] <= dates['rate_valid_until']:
