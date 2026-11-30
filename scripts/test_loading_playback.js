@@ -7,6 +7,7 @@ const source = fs.readFileSync(path.join(__dirname, '../optimization/templates/o
 
 class Element {
   constructor() { this.attrs = {}; this.children = []; this.events = {}; this.hidden = true; }
+  getAttribute(key) { return this.attrs[key]; }
   setAttribute(key, value) { this.attrs[key] = value; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren() { this.children = []; }
@@ -48,6 +49,9 @@ const p=setup(false);
 assert.equal(p.e('controls').hidden,false);
 p.e('next').click();
 p.frame(1);
+assert.equal(p.e('next').getAttribute('aria-disabled'),'true');
+p.e('next').click(); // Ignored without disabling or blurring the control.
+assert.equal(p.units.length,1);
 assert.equal(p.units[0].attrs.transform,'translate(200 25)');
 p.frame(6);
 const pausedAt=p.units[0].attrs.transform;

@@ -1,23 +1,26 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Multi-container planning · Cargo Fit Planner</title>
 <style>
-:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101923;color:#e8eef5}*{box-sizing:border-box}body{margin:0}main{max-width:1150px;margin:auto;padding:24px}a{color:#78dfdb}h1{font-size:clamp(1.7rem,4vw,2.7rem)}h2{margin-top:0}.panel{border:1px solid #405263;border-radius:12px;background:#172431;padding:20px;margin:20px 0}.notice{border-left:4px solid #e5b25a;background:#302b23;padding:14px}.error{color:#ffb4ac}label{display:block;margin:12px 0}input,select,textarea,button{font:inherit;max-width:100%;border:1px solid #63788c;border-radius:6px;padding:10px;background:#0e1823;color:inherit}input,select,textarea{width:100%}textarea{font:13px/1.6 monospace;resize:vertical}button{background:#214e58;cursor:pointer;min-height:44px}button:hover{background:#2e6672}summary{cursor:pointer;padding:8px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:16px}.scroll{overflow:auto;max-height:450px;border:1px solid #405263}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:10px;text-align:left;border-bottom:1px solid #405263}th{background:#223544;position:sticky;top:0}p{line-height:1.6}.muted{color:#b5c6d6}.exports{display:flex;gap:12px;flex-wrap:wrap}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics strong{font-size:1.6rem;display:block}code{overflow-wrap:anywhere}section,form,details,.grid>*{min-width:0}@media(max-width:500px){main{padding:12px}.panel{padding:14px}}
+{% include "optimization/theme.css" %}
 
-.loading-preview{margin:18px 0;border:1px solid #405263;background:#101c27;border-radius:12px;padding:12px}
-.loading-preview summary{font-weight:700}.loading-preview svg{display:block;width:100%;min-height:135px;max-height:315px;margin:10px 0;background:#13232e;border-radius:8px}
-.loading-controls:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}.loading-preview button:disabled{opacity:.58;cursor:default}
-.loading-legend{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;color:#b5c6d6}.loading-status{min-height:1.5em;font-variant-numeric:tabular-nums}
-</style></head><body><main>
+:root{font-family:system-ui,sans-serif;background:var(--page);color:var(--text)}*{box-sizing:border-box}body{margin:0}main{max-width:1150px;margin:auto;padding:24px}a{color:var(--link)}h1{font-size:clamp(1.7rem,4vw,2.7rem)}h2{margin-top:0}.panel{border:1px solid var(--border);border-radius:12px;background:var(--panel);padding:20px;margin:20px 0}.notice{border-left:4px solid var(--warn-border);background:var(--warn);color:var(--warn-text);padding:14px}.error{color:var(--error-text)}label{display:block;margin:12px 0}input,select,textarea,button{font:inherit;max-width:100%;border:1px solid var(--control-border);border-radius:6px;padding:10px;background:var(--field);color:inherit}input,select,textarea{width:100%}textarea{font:13px/1.6 monospace;resize:vertical}button{background:var(--action);color:var(--action-text);cursor:pointer;min-height:44px}button:hover{background:var(--action-hover)}summary{cursor:pointer;padding:8px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:16px}.scroll{overflow:auto;max-height:450px;border:1px solid var(--border)}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:10px;text-align:left;border-bottom:1px solid var(--border)}th{background:var(--table-head);position:sticky;top:0}p{line-height:1.6}.muted{color:var(--muted)}.exports{display:flex;gap:12px;flex-wrap:wrap}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics strong{font-size:1.6rem;display:block}code{overflow-wrap:anywhere}section,form,details,.grid>*{min-width:0}@media(max-width:500px){main{padding:12px}.panel{padding:14px}}
+
+.loading-preview{margin:18px 0;border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:12px}
+.loading-preview summary{font-weight:700}.loading-preview svg{display:block;width:100%;min-height:135px;max-height:315px;margin:10px 0;background:var(--scene);border-radius:8px}
+.loading-controls:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}.loading-preview button[aria-disabled="true"]{opacity:.58;cursor:default}
+.loading-legend{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;color:var(--muted)}.loading-status{min-height:1.5em;font-variant-numeric:tabular-nums}
+</style></head><body><a href="#main-content" class="skip-link">Skip to main content</a><main id="main-content" tabindex="-1">
 <p><a href="{% url 'upload' %}">← Single-container interactive workspace</a></p>
 <h1>Plan successive containers</h1><p class="muted">One manifest. One selected dry-box profile. Up to five successive loads.</p>
 <div class="notice">A bounded sequential heuristic, not minimum-container or minimum-cost optimization. Special-handling cargo stays on manual review hold. Numbered paths are static geometry previews, not loading instructions, booking, dispatch approval or transport certification.</div>
 <section class="panel"><h2>1. Enter the manifest and limits</h2>
 <p>The initial manifest is synthetic sample cargo. Paste a CSV using the <a href="{% url 'cargo-template' %}">existing manifest template</a>. Maximum 256 KiB, 100 source rows and 100 expanded units across the entire plan. Nothing is saved to an application database. No tracking or third-party lookup is triggered here.</p>
 
-<p><a href="{% url 'multi-plan' %}?demo=loading">Load the synthetic animation demo</a></p>
-{% if loading_demo %}<p class="notice">Wide-crates demo loaded: 10 invented crates, two containers. Select <strong>Plan successive containers</strong>, then play a checked loading order.</p>{% endif %}
+<div class="quick-start"><p><strong>First time?</strong> Start with 10 invented crates and try the loading animation.</p><p><a href="{% url 'multi-plan' %}?demo=loading">Load the synthetic animation demo</a></p></div>
+{% if loading_demo %}<p class="notice">Wide-crates demo loaded: 10 invented crates, two containers. Select <strong>Plan the demo</strong>, then play a checked loading order.</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <form method="post" action="{% url 'multi-plan' %}">{% csrf_token %}
+{% if loading_demo %}<button type="submit" autofocus>Plan the demo</button>{% endif %}
 <div class="grid"><label>Equipment repeated for every load<select name="container_id">{% for p in profiles %}<option value="{{ p.id }}" {% if snapshot.container_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="custom_dry" {% if snapshot.container_id == 'custom_dry' %}selected{% endif %}>Custom measured closed dry box · unverified</option></select></label>
 <label>Maximum containers (1–5)<input name="max_containers" type="number" min="1" max="5" step="1" required value="{{ snapshot.max_containers }}"></label></div>
 <label>Cargo CSV<textarea name="cargo_csv" rows="12" required spellcheck="false">{{ snapshot.cargo_csv }}</textarea></label>
@@ -31,7 +34,8 @@
 <div class="grid">{% for field in quote_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div></details>
 <p><label><input style="width:auto" type="checkbox" name="packing_watch" value="on" {% if snapshot.packing_watch == 'on' %}checked{% endif %}> Try packing more units</label> <span class="muted">Runs one bounded comparison when you submit. It may use more containers, up to your limit.</span></p>
 <button type="submit">Plan successive containers</button></form></section>
-{% if result %}<section class="panel"><h2>2. Submitted plan</h2>
+{% if result %}<section class="panel"><h2 id="submitted-plan" class="plan-result" tabindex="-1" autofocus>2. Submitted plan</h2>
+{% if result.loads %}<p><a href="#loading-order-1">Jump to the first numbered loading preview</a></p>{% endif %}
 <p>Results and exports below use the submitted snapshot. Editing the form does not change this result; plan again to apply edits. Container numbers are plan labels, not equipment IDs or bookings.</p>
 <div class="metrics"><div><strong>{{ result.loads|length }}</strong>containers used</div><div><strong>{{ result.totals.placed_count }}</strong>units placed</div><div><strong>{{ result.totals.unplaced_count }}</strong>units remaining</div><div><strong>{{ result.totals.manual_review_hold_count }}</strong>special-handling holds</div></div>
 {% if result.watcher %}<div class="notice"><strong>Packing watcher · {{ result.watcher.added_units }} additional unit{{ result.watcher.added_units|pluralize }} placed</strong><p>{{ result.watcher.message }}</p><p>Original: {{ result.watcher.baseline_placed }} units in {{ result.watcher.baseline_containers }} containers. {% if result.watcher.trial_containers != None %}Trial: {{ result.watcher.trial_placed }} units in {{ result.watcher.trial_containers }} containers. {% endif %}Selected plan: {{ result.watcher.selected_containers }} containers.</p>{% if result.watcher.trial_checks != None %}<p>Trial placement checks: {{ result.watcher.trial_checks }} / {{ result.watcher.trial_budget }}.</p>{% endif %}</div>{% endif %}
@@ -48,7 +52,7 @@
 {% if load.pricing.status == 'estimate' %}<p>Estimate: {{ load.pricing.currency }} {{ load.pricing.amount }}</p>{% else %}<p>Unpriced: {{ load.pricing.reason }}</p>{% endif %}
 {% if load.allowances %}<p class="notice">{{ load.allowances.notice }}</p>{% endif %}
 
-<h3>Numbered loading order</h3>
+<h3 id="loading-order-{{ load.load_number }}" tabindex="-1">Numbered loading order</h3>
 {% with preview=load.loading_preview %}
 {% if preview.status == 'checked' %}
 <details open class="loading-preview" data-loading-player>

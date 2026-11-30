@@ -16,27 +16,30 @@
     const margin = data.width * 0.16, stroke = data.width * 0.012, font = data.width * 0.1;
     const lastX = data.length + Math.max(...data.steps.map(step => step.dx));
     svg.setAttribute("viewBox", [-margin, -margin, lastX + 2*margin, data.width + 2*margin].join(" "));
-    const floor = svgEl("rect", {width: lastX, height: data.width, fill: "#1e303d"});
-    const box = svgEl("rect", {width: data.length, height: data.width, fill: "#233d4d"});
+    const floor = svgEl("rect", {width: lastX, height: data.width, fill: "var(--stage)"});
+    const box = svgEl("rect", {width: data.length, height: data.width, fill: "var(--floor)"});
     svg.append(floor, box);
     const line = (x1, y1, x2, y2, color, dashed = false) => svgEl("line", {
       x1, y1, x2, y2, stroke: color, "stroke-width": stroke,
       "stroke-dasharray": dashed ? stroke * 3 : "none"
     });
-    svg.append(line(0, 0, data.length, 0, "#7f9eb4"), line(0, data.width, data.length, data.width, "#7f9eb4"),
-      line(0, 0, 0, data.width, "#7f9eb4"), line(data.length, 0, data.length, data.door_lo, "#7f9eb4"),
-      line(data.length, data.door_hi, data.length, data.width, "#7f9eb4"),
-      line(data.length, data.door_lo, data.length, data.door_hi, "#78dfdb", true));
+    svg.append(line(0, 0, data.length, 0, "var(--frame)"), line(0, data.width, data.length, data.width, "var(--frame)"),
+      line(0, 0, 0, data.width, "var(--frame)"), line(data.length, 0, data.length, data.door_lo, "var(--frame)"),
+      line(data.length, data.door_hi, data.length, data.width, "var(--frame)"),
+      line(data.length, data.door_lo, data.length, data.door_hi, "var(--door)", true));
     const units = svgEl("g", {});
     svg.append(units);
     let done = 0, active = null, raf = null, mode = "idle", lastTime = null;
     const update = () => {
       const empty = !done && !active;
       const complete = done === data.steps.length;
-      play.disabled = mode === "play" || mode === "step" || complete;
-      next.disabled = mode === "play" || mode === "step" || complete;
-      pause.disabled = mode !== "play" && mode !== "step";
-      reset.disabled = empty;
+      const running = mode === "play" || mode === "step";
+      // Native disabling drops keyboard focus while a step is running.
+      // Keep focus, announce unavailable actions, and ignore those clicks.
+      play.setAttribute("aria-disabled", String(running || complete));
+      next.setAttribute("aria-disabled", String(running || complete));
+      pause.setAttribute("aria-disabled", String(!running));
+      reset.setAttribute("aria-disabled", String(empty));
     };
     const label = message => { status.textContent = message; };
     const move = (x, y) => active.el.setAttribute("transform", `translate(${x} ${y})`);
@@ -99,18 +102,23 @@
       if (raf === null) raf = requestAnimationFrame(tick);
     };
     play.addEventListener("click", () => {
+      if (play.getAttribute("aria-disabled") === "true") return;
       if (!reduce.matches) { go("play"); return; }
       if (active) finish();
       while (done < data.steps.length) { start(); finish(); }
       mode = "idle";
       update();
     });
-    next.addEventListener("click", () => go("step"));
+    next.addEventListener("click", () => {
+      if (next.getAttribute("aria-disabled") !== "true") go("step");
+    });
     pause.addEventListener("click", () => {
+      if (pause.getAttribute("aria-disabled") === "true") return;
       if (raf !== null) cancelAnimationFrame(raf);
       raf = null; mode = "paused"; label(`Paused after ${done} of ${data.steps.length} steps.`); update();
     });
     reset.addEventListener("click", () => {
+      if (reset.getAttribute("aria-disabled") === "true") return;
       if (raf !== null) cancelAnimationFrame(raf);
       raf = null; mode = "idle"; done = 0; active = null; units.replaceChildren();
       label(`Ready · 0 of ${data.steps.length} steps.`); update();

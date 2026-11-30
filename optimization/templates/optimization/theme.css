@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  --page:#edf3f7; --panel:#fff; --surface:#f4f7fa; --field:#fff;
+  --text:#172b38; --muted:#485f70; --border:#cad7df; --control-border:#657b8b;
+  --header:#14384b; --header-text:#fff; --header-muted:#cfdfeb;
+  --link:#07556a; --action:#075d73; --action-hover:#06495c; --action-text:#fff;
+  --soft:#e6f1f5; --soft-text:#18485e; --table-head:#eaf1f5;
+  --warn:#fff2d9; --warn-border:#ab680b; --warn-text:#673908;
+  --error:#ffefed; --error-border:#bb6158; --error-text:#8c2218;
+  --good:#e2f5eb; --good-text:#15563a; --focus:#854600; --select-stroke:#9a2443;
+  --scene:#eaf1f5; --stage:#dce7ed; --floor:#cbdde6; --frame:#48677a;
+  --axis:#203f53; --door:#00636b; --diagram-warn:#794104;
+  --shadow:0 4px 14px #2034480a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page:#101a24; --panel:#172632; --surface:#1d303e; --field:#0f1c28;
+    --text:#ecf4fa; --muted:#b6cad9; --border:#415766; --control-border:#839cac;
+    --header:#0d2535; --header-text:#f6fbff; --header-muted:#c7dce9;
+    --link:#83dfeb; --action:#8ce5e0; --action-hover:#bdf4ef; --action-text:#102f38;
+    --soft:#233d4c; --soft-text:#c9edf4; --table-head:#233a4a;
+    --warn:#362c1e; --warn-border:#dca34d; --warn-text:#ffdc9b;
+    --error:#402627; --error-border:#e59188; --error-text:#ffc7bc;
+    --good:#173c32; --good-text:#a9edca; --focus:#ffd180; --select-stroke:#ff97b3;
+    --scene:#142634; --stage:#213442; --floor:#29485a; --frame:#a1bdce;
+    --axis:#d1e8f6; --door:#83e1d8; --diagram-warn:#ffd499;
+    --shadow:none;
+  }
+}
+html { background:var(--page); color:var(--text); }
+a { color:var(--link); text-underline-offset:.14em; }
+input, select, textarea { background:var(--field); color:var(--text); accent-color:var(--action); }
+:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.skip-link { position:absolute; inset:8px auto auto 8px; z-index:5; padding:10px 14px; background:var(--panel); }
+.skip-link:not(:focus) { clip-path:inset(50%); width:1px; height:1px; padding:0; overflow:hidden; }
+.quick-start { padding:12px 14px; border-left:4px solid var(--link); background:var(--soft); color:var(--soft-text); border-radius:8px; }
+.quick-start p { margin:0 0 8px; }
+.quick-start [role="status"]:not(:empty) { display:block; margin-top:8px; }
+.plan-result:focus { outline:3px solid var(--focus); outline-offset:4px; }

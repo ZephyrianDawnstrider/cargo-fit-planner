@@ -3,16 +3,18 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Packing demo | Cargo Fit Planner</title>
 <style>
-:root{color:#233644;background:#edf3f6;font:16px/1.55 system-ui,sans-serif}
-body{margin:0}header{background:#17394a;color:#fff;padding:18px max(18px,calc((100vw - 920px)/2))}
-header a{color:#fff}main{max-width:920px;margin:auto;padding:14px 18px 40px}h1,h2{line-height:1.15;margin:12px 0}
-section{background:#fff;border:1px solid #cfdae2;border-left:4px solid #2a8994;border-radius:8px;padding:14px 18px;margin:15px 0}
+{% include "optimization/theme.css" %}
+
+:root{color:var(--text);background:var(--page);font:16px/1.55 system-ui,sans-serif}
+body{margin:0}header{background:var(--header);color:var(--header-text);padding:18px max(18px,calc((100vw - 920px)/2))}
+header a{color:var(--header-text)}main{max-width:920px;margin:auto;padding:14px 18px 40px}h1,h2{line-height:1.15;margin:12px 0}
+section{background:var(--panel);border:1px solid var(--border);border-left:4px solid var(--link);border-radius:8px;padding:14px 18px;margin:15px 0}
 table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}caption{text-align:left}
-th,td{padding:7px 8px;border-bottom:1px solid #dce3e9}tbody th{font-weight:600}.scroll{overflow:auto}
-small{color:#486270}summary{cursor:pointer;margin-top:10px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--border)}tbody th{font-weight:600}.scroll{overflow:auto}
+small{color:var(--muted)}summary{cursor:pointer;margin-top:10px}
 </style></head>
-<body><header><a href="{% url 'upload' %}">Cargo Fit Planner</a></header>
-<main>
+<body><a href="#main-content" class="skip-link">Skip to main content</a><header><a href="{% url 'upload' %}">Cargo Fit Planner</a></header>
+<main id="main-content" tabindex="-1">
 <h1>Packing benchmark demo</h1>
 <p>Change only the order in which crates reach the same placement engine. Compare the current largest-volume-first rule with a trial that prioritizes the largest floor footprint. Both get the same two-container limit and the same candidate search budget.</p>
 <p><strong>Three invented cases.</strong> Chosen to illustrate a win, a loss and a tie; they do not establish which method wins on real shipments. Each crate is 80 kg, can rotate upright and must stay on the floor. Both methods use the same published example 20 ft dry container. The planner still defaults to volume-first. The opt-in watcher uses its own smaller trial budget.</p>
