@@ -414,8 +414,15 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   }
   pasteOpener.addEventListener('click',()=>setPasteOpen(pastePanel.hidden));
   document.getElementById('cancel-paste').addEventListener('click',()=>{
-    document.getElementById('paste-source-unit').value='';
+    const source=document.getElementById('paste-source-unit');
+    source.value='';
+    source.removeAttribute('aria-invalid');
+    document.getElementById('excel-paste').removeAttribute('aria-invalid');
+    document.getElementById('paste-feedback').textContent='';
     setPasteOpen(false);
+  });
+  document.getElementById('paste-source-unit').addEventListener('change', event=>{
+    if(event.target.value)event.target.removeAttribute('aria-invalid');
   });
   function parsePastedCargo(text, editorUnit, existingRowCount, sourceUnitChoice='') {
     const firstLine=text.replace(/^\uFEFF/,'').replace(/(?:\r?\n)+$/,'');
@@ -440,7 +447,11 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     if(existingRowCount+rows.length>100)throw new Error('The editor supports at most 100 source rows.');
     const places={mm:0,cm:1,m:3};
     if(!Object.hasOwn(places,editorUnit))throw new Error('Choose mm, cm or m before importing cargo.');
-    if(!namedHeader&&!Object.hasOwn(places,sourceUnitChoice))throw new Error('Choose the source dimension unit (mm, cm or m) for rows without a header. No unit was assumed.');
+    if(!namedHeader&&!Object.hasOwn(places,sourceUnitChoice)){
+      const error=new Error('Choose the source dimension unit (mm, cm or m) for rows without a header. No unit was assumed.');
+      error.code='paste_source_unit_required';
+      throw error;
+    }
     const sourceUnit=namedHeader?'mm':sourceUnitChoice, sourcePlaces=places[sourceUnit];
     const parsed=rows.map((row,i)=>{
       const label=`Pasted row ${i+(namedHeader?2:1)}:`;
@@ -476,17 +487,20 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   }
   document.getElementById('apply-paste').addEventListener('click',()=>{
     const field=document.getElementById('excel-paste'),feedback=document.getElementById('paste-feedback'),sourceUnitField=document.getElementById('paste-source-unit');
+    field.removeAttribute('aria-invalid');
+    sourceUnitField.removeAttribute('aria-invalid');
     try{
       const {parsed,sourceUnit}=parsePastedCargo(field.value,dimensionUnit.value,rowBody.children.length,sourceUnitField.value);
       for(const row of parsed)addRow(row);
       sourceMode.value='manual';
       feedback.textContent=`Added ${parsed.length} row${parsed.length===1?'':'s'}. Dimensions read as ${sourceUnit}${sourceUnit===dimensionUnit.value?'':` and converted to ${dimensionUnit.value}`}. Review and pack.`;
-      field.removeAttribute('aria-invalid');
       field.value='';
       sourceUnitField.value='';
     }catch(error){
       feedback.textContent=error.message;
-      field.setAttribute('aria-invalid','true');
+      const invalid=error.code==='paste_source_unit_required'?sourceUnitField:field;
+      invalid.setAttribute('aria-invalid','true');
+      invalid.focus();
     }
   });
   function setDimensionUnit(newUnit,{includeRows=true}={}){

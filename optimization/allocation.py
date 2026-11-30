@@ -8,7 +8,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from .packing import (_validate_items, _resolve_container, _custom_container,
-                      _mass_distribution, pack_items, _hold_summary)
+                      _mass_distribution, pack_items, _hold_summary, _dimension_failures)
 
 _AXES = {'x': 'length', 'y': 'width', 'z': 'height'}
 NOTICE = ('Customer caps reserve shares of whole-equipment payload and internal volume; '
@@ -196,7 +196,12 @@ def pack_allocated(items, container_id='20std', custom_profile=None, config=None
         result = pack_items(eligible, 'custom_dry', custom_profile=profile)
         for p in result['placed']:
             placed.append({**p, **{axis: p[axis] + bounds[axis][0] for axis in _AXES}})
-        unplaced.extend(result['unplaced'])
+        for item in result['unplaced']:
+            if item['reason'] == 'door_or_container_dimensions':
+                # The solver's virtual profile enforces the stricter of real openings and
+                # reserved bounds; report those separately without changing fit decisions.
+                item = {**item, 'dimension_failures': _dimension_failures(item, container, inside)}
+            unplaced.append(item)
     if shared:
         result = pack_items(shared, container_id, custom_profile=custom_profile)
         placed.extend(result['placed'])

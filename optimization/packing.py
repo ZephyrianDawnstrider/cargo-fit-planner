@@ -526,7 +526,8 @@ def _fits_door_and_container(item: dict[str, Any], container: dict[str, Any]) ->
     )
 
 
-def _dimension_failures(item: dict[str, Any], container: dict[str, Any]) -> list[dict[str, Any]]:
+def _dimension_failures(item: dict[str, Any], container: dict[str, Any],
+                        reserved_inside: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """List the failed modeled checks for each allowed orientation; no path guarantee."""
     attempts = []
     for length, width, rotation in _orientations(item):
@@ -536,6 +537,10 @@ def _dimension_failures(item: dict[str, Any], container: dict[str, Any]) -> list
                   ("Inside length", length, container["inside_mm"]["length"]),
                   ("Inside width", width, container["inside_mm"]["width"]),
                   ("Inside height", height, container["inside_mm"]["height"]))
+        if reserved_inside is not None:
+            checks += tuple((f"Reserved bay {dim}", size, reserved_inside[dim])
+                            for dim, size in (("length", length), ("width", width), ("height", height))
+                            if reserved_inside[dim] < container["inside_mm"][dim])
         attempts.append({"orientation": "90° yaw" if rotation == "yaw" else "As entered",
                          "blockers": [f"{label}: needs {size:g} mm, limit {limit:g} mm"
                                       for label, size, limit in checks if size > limit]})

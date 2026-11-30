@@ -24,6 +24,28 @@ class AllocationViewsTests(SimpleTestCase):
         data['manual_layout_json']=json.dumps(layout)
         for endpoint in ['/layout/validate/','/export/json/','/export/csv/']:
             self.assertEqual(self.client.post(endpoint,data).status_code,400)
+    def test_reserved_bay_limit_is_not_reported_as_equipment_door_width(self):
+        data = self.data()
+        data['cargo_csv'] = ('item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n'
+                             'BOX,Wide crate,1000,1500,500,100,1,false,fixed\n'
+                             'CRATE,Narrow crate,500,400,300,10,1,false,fixed\n')
+        config = json.loads(data['allocation_json'])
+        for customer in config['customers']:
+            customer['region']['axis'] = 'y'
+        data['allocation_json'] = json.dumps(config)
+        plain = self.client.post('/export/json/', {**data, 'allocation_json': ''}).json()
+        self.assertEqual(plain['totals']['placed_count'], 2)
+        packed = self.client.post('/export/json/', data).json()
+        self.assertEqual(packed['container']['door_mm']['width'], 2350)
+        self.assertEqual(packed['totals']['placed_count'], 1)
+        self.assertEqual(packed['unplaced'][0]['reason'], 'door_or_container_dimensions')
+        self.assertEqual(packed['unplaced'][0]['dimension_failures'][0]['blockers'],
+                         ['Reserved bay width: needs 1500 mm, limit 1175 mm'])
+        page = self.client.post('/', data)
+        self.assertContains(page, 'Reserved bay width: needs 1500 mm, limit 1175 mm')
+        self.assertNotContains(page, 'Door width: needs 1500 mm')
+        self.assertNotContains(page, 'Inside width: needs 1500 mm')
+
     def test_invalid_config_is_not_ignored(self):
         for raw in ['null','[]','{"customers":[]}', '['*10000+']'*10000]:
             data=self.data();data['allocation_json']=raw

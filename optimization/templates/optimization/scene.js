@@ -54,15 +54,19 @@ function reflect(){
  const center=packed.mass_distribution?.center_mm;byId('mass-center-summary').textContent=center?`Estimated cargo centre from packing origin: X ${center.x.toFixed(1)} mm · Y ${center.y.toFixed(1)} mm · Z ${center.z.toFixed(1)} mm.`:'Centre is unknown: no positive placed cargo mass.';
  selection();draw();
 }
-async function validate(candidate){
- if(busy)return;const before=structuredClone(packed);setBusy(true);status.textContent='Validating bounds, collision, support, orientation and payload…';
+async function validate(candidate, trigger=null){
+ if(busy)return;const restoreFocus=trigger&&document.activeElement===trigger;const before=structuredClone(packed);setBusy(true);status.textContent='Validating bounds, collision, support, orientation and payload…';
  const data=new FormData(byId('export-json-form'));data.set('manual_layout_json',JSON.stringify(candidate));const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{const response=await fetch('{% url "validate-layout" %}',{method:'POST',body:data,credentials:'same-origin',signal:controller.signal});const text=await response.text();let value;try{value=JSON.parse(text);}catch(_){throw new Error(response.status===429?'Request limit reached. Wait and retry.':'Validation could not complete. The previous layout is retained.');}if(!response.ok)throw new Error(value.error||'Layout rejected.');previous=before;packed=value;status.textContent='Manual layout accepted by geometric checks. Exports now use this snapshot. Not a transport-safety approval.';reflect();}
  catch(error){packed=before;selection();draw();status.textContent=error.name==='AbortError'?'Validation timed out. Previous layout retained.':`Move rejected: ${error.message}`;}
- finally{clearTimeout(timer);setBusy(false);}
+ finally{
+  clearTimeout(timer);setBusy(false);
+  if(restoreFocus&&(document.activeElement===document.body||document.activeElement===document.documentElement)&&
+     trigger.isConnected&&!trigger.matches(':disabled'))trigger.focus({preventScroll:true});
+ }
 }
-byId('manual-apply').addEventListener('click',()=>{if(!selected||busy)return;const inputs=['x','y','z'].map(k=>byId('manual-'+k).value);if(inputs.some(v=>!v.trim())){status.textContent='Enter all three coordinates.';return;}const values=inputs.map(Number);if(values.some(v=>!Number.isSafeInteger(v)||v<0)){status.textContent='Use non-negative whole millimetres.';return;}const edits=layout(packed),p=edits.find(p=>p.item_id===selected);[p.x,p.y,p.z]=values;p.rotation_deg=Number(byId('manual-rotation').value);validate(edits);});
-const undo=document.createElement('button');undo.id='manual-undo';undo.type='button';undo.className='secondary';undo.textContent='Undo last accepted edit';undo.disabled=true;controls.after(undo);undo.addEventListener('click',()=>{if(previous)validate(layout(previous));});
+byId('manual-apply').addEventListener('click',event=>{if(!selected||busy)return;const inputs=['x','y','z'].map(k=>byId('manual-'+k).value);if(inputs.some(v=>!v.trim())){status.textContent='Enter all three coordinates.';return;}const values=inputs.map(Number);if(values.some(v=>!Number.isSafeInteger(v)||v<0)){status.textContent='Use non-negative whole millimetres.';return;}const edits=layout(packed),p=edits.find(p=>p.item_id===selected);[p.x,p.y,p.z]=values;p.rotation_deg=Number(byId('manual-rotation').value);validate(edits,event.currentTarget);});
+const undo=document.createElement('button');undo.id='manual-undo';undo.type='button';undo.className='secondary';undo.textContent='Undo last accepted edit';undo.disabled=true;controls.after(undo);undo.addEventListener('click',event=>{if(previous)validate(layout(previous),event.currentTarget);});
 function point(event){const matrix=scene.getScreenCTM();if(!matrix)return[0,0];const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());return[p.x,p.y];}
 function updateTouchMode(){const enabled=sceneAction.value!=='scroll';scene.dataset.dragEnabled=String(enabled);scene.style.touchAction=enabled?'none':'pan-y pinch-zoom';}
 sceneAction.addEventListener('change',updateTouchMode);updateTouchMode();

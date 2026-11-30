@@ -31,7 +31,7 @@ class MultiViewsTests(SimpleTestCase):
         r=self.client.post('/multi/',self.data())
         self.assertEqual(r.status_code,200,r.content)
         for text in ('Container 1','Container 2','1</strong>units remaining','container_limit_reached',
-                     'UNVERIFIED','Export full plan JSON','not a batch 3D editor','Do not sum repeated row estimates'):
+                     'UNVERIFIED','Export full plan JSON','not a batch 3D editor','Export freight by container CSV'):
             self.assertContains(r,text)
         self.assertIn('no-store',r['Cache-Control'])
         for text in ('Containers found, not the minimum.', 'Compare another standard size',
@@ -91,7 +91,7 @@ class MultiViewsTests(SimpleTestCase):
         self.assertEqual(rows[-1]['status'],'unplaced')
         for row in rows:
             self.assertEqual(row['floor_concentrated_load_check'],'UNVERIFIED')
-            self.assertIn('Do not sum rows',row['pricing_notice'])
+            self.assertIn('Freight is not an item charge',row['pricing_notice'])
             self.assertTrue(json.loads(row['equipment_json']))
 
     def test_csv_appends_planning_provenance_when_watcher_is_off_or_completes(self):
@@ -133,6 +133,33 @@ class MultiViewsTests(SimpleTestCase):
         self.assertEqual(result['pricing']['status'],'unpriced');self.assertIsNone(result['pricing']['amount'])
         data['rate_amount']='wrong'
         self.assertEqual(self.client.post('/multi/export/json/',data).status_code,400)
+
+    def test_freight_csv_one_estimate_per_load_not_per_item(self):
+        data = {**self.data(), **self.quote()}
+        data['cargo_csv'] = data['cargo_csv'].replace('5896,2350,100,10,3', '2948,2350,100,10,5')
+
+        def export(path):
+            response = self.client.post(path, data)
+            self.assertEqual(response.status_code, 200, response.content)
+            return response, list(csv.DictReader(io.StringIO(response.content.decode())))
+
+        _, items = export('/multi/export/csv/')
+        self.assertEqual([r['load_number'] for r in items], ['1', '1', '2', '2', ''])
+        self.assertTrue(all(r['whole_container_estimate'] == r['quote_json'] == '' for r in items))
+        response, prices = export('/multi/export/quotes/')
+        self.assertIn('cargo-multi-freight-by-container.csv', response['Content-Disposition'])
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual([r['load_number'] for r in prices], ['1', '2'])
+        self.assertEqual([r['whole_container_estimate'] for r in prices], ['100.25', '100.25'])
+        self.assertTrue(all(r['cost_currency'] == 'INR' and r['cost_status'] == 'estimate' for r in prices))
+        self.assertEqual(json.loads(prices[0]['quote_json'])['rate_source'], 'Synthetic fixture')
+        self.assertEqual(self.client.get('/multi/export/quotes/').status_code, 405)
+
+        data['rate_shipment_date'] = '2027-01-01'
+        _, expired = export('/multi/export/quotes/')
+        self.assertTrue(all(r['cost_status'] == 'unpriced' and r['whole_container_estimate'] == '' for r in expired))
+        data['cargo_csv'] = data['cargo_csv'].replace('2948,2350,100', '9999,2350,100')
+        self.assertEqual(export('/multi/export/quotes/')[1], [])
 
     def test_special_holds_once_and_no_load_means_unpriced(self):
         data={'cargo_csv':'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation,is_dg,requires_temperature_control\nD,DG,100,100,100,1,2,false,fixed,true,false\nT,Cold,100,100,100,1,1,false,fixed,false,true\n',
@@ -191,4 +218,4 @@ class MultiViewsTests(SimpleTestCase):
                 self.assertIn('Retry-After',response)
         finally:mvp_views._COMPUTE_SLOT.release()
         self.assertEqual(self.client.post('/multi/export/json/',self.data()).status_code,200)
-        self.assertTrue({'/multi/','/multi/export/json/','/multi/export/csv/'}<=ComputeRateLimitMiddleware.PATHS)
+        self.assertTrue({'/multi/','/multi/export/json/','/multi/export/csv/','/multi/export/quotes/'}<=ComputeRateLimitMiddleware.PATHS)

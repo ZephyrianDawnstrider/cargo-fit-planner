@@ -111,6 +111,10 @@ async function main() {
     if (await rows.count() !== 3 || !(await page.locator('#paste-feedback').innerText()).includes('No unit was assumed')) throw new Error('Headerless paste did not require a source unit');
     const pasteUnit = page.locator('#paste-source-unit');
     if (await pasteUnit.inputValue() !== '') throw new Error('Paste unit must start blank');
+    if (await page.evaluate(() => document.activeElement?.id) !== 'paste-source-unit' ||
+        await pasteUnit.getAttribute('aria-invalid') !== 'true' || await pasteField.getAttribute('aria-invalid') !== null) {
+      throw new Error('Missing source unit did not flag and focus the unit selector');
+    }
     await pasteUnit.selectOption('cm');
     await addPaste.click();
     if (await rows.nth(3).locator('[data-field="length_mm"]').inputValue() !== '60.1') throw new Error('Headerless paste did not preserve selected cm values');
@@ -201,6 +205,13 @@ async function main() {
     await edit.focus();
     await page.keyboard.press('Enter');
     if (await page.evaluate(()=>document.activeElement?.id) !== 'manual-x') throw new Error('Keyboard editing did not focus the placement controls');
+    for (const trigger of ['manual-apply', 'manual-undo']) {
+      await page.locator('#'+trigger).focus();
+      const validated = page.waitForResponse(response => response.url().includes('/layout/validate/') && response.ok());
+      await page.keyboard.press('Enter');
+      await validated;
+      await page.waitForFunction(id => document.activeElement?.id === id && !document.getElementById(id).matches(':disabled'), trigger);
+    }
 
     await page.getByRole('button', { name: 'Fit loaded cargo' }).click();
     const fitBounds = await page.locator('#scene').evaluate(scene => { const boxes=[...scene.querySelectorAll('.box-face[data-item-id]')].map(node=>node.getBBox());return {width:Math.max(...boxes.map(box=>box.x+box.width))-Math.min(...boxes.map(box=>box.x)),height:Math.max(...boxes.map(box=>box.y+box.height))-Math.min(...boxes.map(box=>box.y))}; });

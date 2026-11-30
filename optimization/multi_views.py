@@ -148,9 +148,24 @@ def _export(request, kind):
         return single._busy_response()
     try:
         result = _plan(request.POST)
+        filename = f'cargo-multi-plan.{kind}'
         if kind == 'json':
             content = json.dumps(result, indent=2, allow_nan=False)
             mime = 'application/json; charset=utf-8'
+        elif kind == 'quotes':
+            filename = 'cargo-multi-freight-by-container.csv'
+            out = io.StringIO(newline='')
+            writer = csv.DictWriter(out, fieldnames=('load_number', 'container_id',
+                'whole_container_estimate', 'cost_currency', 'cost_status', 'quote_json', 'pricing_notice'))
+            writer.writeheader()
+            for load in result['loads']:
+                price = load['pricing']
+                writer.writerow(single._safe_csv_row({'load_number': load['load_number'],
+                    'container_id': load['container']['id'], 'whole_container_estimate': price['amount'],
+                    'cost_currency': price['currency'], 'cost_status': price['status'],
+                    'quote_json': json.dumps(price['quote'], ensure_ascii=False),
+                    'pricing_notice': price['notice']}))
+            content, mime = out.getvalue(), 'text/csv; charset=utf-8'
         else:
             fields = ['load_number', 'loading_order', 'loading_path_status', 'status', 'reason', 'item_id', 'source_item_id', 'name',
                       'x', 'y', 'z', 'dx', 'dy', 'dz', 'length_mm', 'width_mm', 'height_mm',
@@ -180,18 +195,17 @@ def _export(request, kind):
             common = {'container_id': result['container']['id'],
                       'equipment_json': json.dumps(result['container'], ensure_ascii=False),
                       'planning_notice': result['planning']['notice'],
-                      'pricing_notice': 'whole_container_estimate is repeated per item, not an item charge. Do not sum rows. '+result['pricing']['notice'],
+                      'pricing_notice': 'Freight is not an item charge. Use the freight-by-container CSV for amounts and quote details. '+result['pricing']['notice'],
                       'floor_concentrated_load_check': 'UNVERIFIED', 'forklift_axle_load_check': 'UNVERIFIED',
                       'unverified_checks_notice': result['unverified_checks']['notice'],
                       'special_handling_review_notice': result['special_handling_review']['notice'],
-                      'quote_json': json.dumps(result['pricing']['quote'], ensure_ascii=False), **result['shipment'], **planning_fields}
+                      **result['shipment'], **planning_fields}
             for load in result['loads']:
                 for item in load['placed']:
                     writer.writerow(single._safe_csv_row({**item, **common, 'load_number': load['load_number'],
                         'status': 'placed', 'reason': '',
                         'planning_envelope_json': json.dumps(item.get('planning_envelope_mm', {})),
                         'allowances_json': json.dumps(load.get('allowances', {}), ensure_ascii=False),
-                        'whole_container_estimate': load['pricing']['amount'],
                         'cost_currency': load['pricing']['currency'], 'cost_status': load['pricing']['status']}))
             for item in result['unplaced']:
                 writer.writerow(single._safe_csv_row({**item, **common, 'load_number': '', 'status': 'unplaced',
@@ -199,7 +213,7 @@ def _export(request, kind):
                     'cost_status': 'unpriced'}))
             content, mime = out.getvalue(), 'text/csv; charset=utf-8'
         response = HttpResponse(content, content_type=mime)
-        response['Content-Disposition'] = f'attachment; filename="cargo-multi-plan.{kind}"'
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
     except (ValueError, TypeError, UnicodeError) as exc:
         return HttpResponse(str(exc), status=400, content_type='text/plain; charset=utf-8')
@@ -217,3 +231,9 @@ def export_json(request):
 @require_POST
 def export_csv(request):
     return _export(request, 'csv')
+
+
+@never_cache
+@require_POST
+def export_quotes(request):
+    return _export(request, 'quotes')

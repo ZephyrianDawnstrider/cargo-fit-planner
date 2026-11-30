@@ -10,6 +10,7 @@ urlpatterns = [
     path("multi/", multi_views.index, name="multi-plan"),
     path("multi/export/json/", multi_views.export_json, name="multi-export-json"),
     path("multi/export/csv/", multi_views.export_csv, name="multi-export-csv"),
+    path("multi/export/quotes/", multi_views.export_quotes, name="multi-export-quotes"),
     path("", mvp_views.index, name="upload"),
     path("template.csv", mvp_views.demo_csv, name="cargo-template"),
     path("layout/validate/", mvp_views.validate_layout, name="validate-layout"),

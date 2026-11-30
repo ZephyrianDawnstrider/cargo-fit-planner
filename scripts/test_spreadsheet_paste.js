@@ -105,8 +105,9 @@ test('cargo controls announce their current row number and dimension unit withou
 test('paste panel restores the opener to focus when closed and announces disclosure state', () => {
   const attributes = {};
   let focused, sourceUnit = 'cm';
-  const elements = Object.fromEntries(['toggle-paste','paste-panel','excel-paste','cancel-paste','paste-source-unit'].map(id=>[id,{
+  const elements = Object.fromEntries(['toggle-paste','paste-panel','excel-paste','cancel-paste','paste-source-unit','paste-feedback'].map(id=>[id,{
     setAttribute:(name,value)=>{attributes[name]=value;},
+    removeAttribute:name=>{delete attributes[name];},
     addEventListener:(_name,action)=>{elements[id].click=action;},
     focus:()=>{focused=id;}
   }]));
@@ -121,6 +122,31 @@ test('paste panel restores the opener to focus when closed and announces disclos
   elements['toggle-paste'].click();
   elements['toggle-paste'].click();
   assert.deepEqual([elements['paste-panel'].hidden,focused,attributes['aria-expanded']], [true,'toggle-paste','false']);
+});
+
+test('missing source unit focuses and marks the unit selector without mutating cargo', () => {
+  const el = value => ({value, attrs:{},
+    removeAttribute(name){delete this.attrs[name];},
+    setAttribute(name,value){this.attrs[name]=value;},
+    addEventListener(name,action){this[name]=action;},
+    focus(){this.focused=true;},
+  });
+  const elements = {'excel-paste':el(mmRow), 'paste-source-unit':el(''),
+    'apply-paste':el(''), 'paste-feedback':el('')};
+  const added=[];
+  const apply = template.slice(template.indexOf("  document.getElementById('apply-paste')"),template.indexOf('  function setDimensionUnit('));
+  runInNewContext(core+parser+'\naddRow=recordRow;'+apply,{document:{getElementById:id=>elements[id]},
+    dimensionUnit:{value:'cm'},rowBody:{children:[]},sourceMode:{},recordRow:row=>added.push(row)});
+  elements['apply-paste'].click();
+  assert.match(elements['paste-feedback'].textContent,/No unit was assumed/);
+  assert.equal(elements['paste-source-unit'].focused,true);
+  assert.equal(elements['paste-source-unit'].attrs['aria-invalid'],'true');
+  assert.equal(elements['excel-paste'].attrs['aria-invalid'],undefined);
+  assert.deepEqual(added,[]);
+  elements['paste-source-unit'].value='mm';
+  elements['apply-paste'].click();
+  assert.equal(elements['paste-source-unit'].attrs['aria-invalid'],undefined);
+  assert.equal(added[0].length_mm,'60.1');
 });
 
 test('unit switching changes all cargo labels and measured values, but not the Excel source', () => {
