@@ -4,6 +4,8 @@ const test=require('node:test');
 const vm=require('node:vm');
 const fs=require('node:fs');
 const path=require('node:path');
+const template=fs.readFileSync(path.join(__dirname,'../optimization/templates/optimization/mvp.html'),'utf8');
+const section=template.slice(template.indexOf('  function renderDimensionUnit('),template.indexOf("  dimensionUnit.addEventListener('change'"));
 const script=fs.readFileSync(path.join(__dirname,'../optimization/templates/optimization/planner_draft.js'),'utf8');
 function control(value='') {
   return {value, textContent:'', dataset:{}, clicks:[], addEventListener(type,fn){this[type]=fn;},
@@ -12,7 +14,10 @@ function control(value='') {
 const click = {button:0,preventDefault(){this.prevented=true;}};
 function page(storage, search, {single=false, result=false, blocked=false, confirmReplacement=true}={}) {
   const feedback=control(), button=single?control():null, csv=control(single?'':'sample'), link=control(), unit=control('cm'), mode=control('manual');
-  let assigned=null, restored=null;
+  let assigned=null, restored=null, unitAtRowRestore=null;
+  const unitLabels=[control(),control()];
+  unitLabels.forEach(label=>{label.textContent='mm';});
+  const headings=['Length','Width','Height','Door width'].map(text=>({textContent:text+' (mm)',dataset:{dimensionHeading:text}}));
   const prompts=[];
   if(button) button.dataset.destination='/multi/?from=single';
   const context={
@@ -21,16 +26,18 @@ function page(storage, search, {single=false, result=false, blocked=false, confi
         'copy-cargo-to-multi':button, 'planner-draft-feedback':feedback, 'multi-copy-csv':single?null:csv,
         'multi-submitted-result':result?{}:null,
       })[id]??null;},
-      querySelector:()=>link, querySelectorAll:()=>[link],
+      querySelector:()=>link, querySelectorAll:selector=>({
+        '[data-editor-unit]':unitLabels, '[data-dimension-heading]':headings,
+      })[selector]??[link],
     },
     window:{location:{search,assign(value){assigned=value;}},confirm(message){prompts.push(message);return confirmReplacement;}},
     sessionStorage:{getItem(key){return storage.get(key)??null;},setItem(key,value){if(blocked)throw Error('blocked');storage.set(key,value);}},
     URLSearchParams, TextEncoder, Event, rowBody:{rows:[{querySelector:()=>({value:'OWN'})}]}, columns:['item_id'], booleanColumns:[],
-    sourceMode:mode, dimensionUnit:unit, csvEditor:csv, manualCsv:()=>'item_id\nOWN\n', setManualRows:rows=>{restored=rows;},
+    sourceMode:mode, dimensionUnit:unit, csvEditor:csv, manualCsv:()=>'item_id\nOWN\n', setManualRows:rows=>{restored=rows;unitAtRowRestore=unit.value;}, labelCargoRows:()=>{},
     setCsvMode:()=>{},
   };
-  vm.runInNewContext(script,context);
-  return {button, feedback, csv, link, unit, assigned:()=>assigned, restored:()=>restored, prompts};
+  vm.runInNewContext(section+script,context);
+  return {button, feedback, csv, link, unit, assigned:()=>assigned, restored:()=>restored, unitAtRowRestore:()=>unitAtRowRestore, unitLabels, headings, prompts};
 }
 test('explicit copy keeps the source draft and restores receiver without submitting',()=>{
   const storage=new Map();
@@ -45,6 +52,10 @@ test('explicit copy keeps the source draft and restores receiver without submitt
   const returned=page(storage,'?restore=single',{single:true});
   assert.equal(returned.restored()[0].item_id,'OWN');
   assert.equal(returned.unit.value,'cm');
+  assert.equal(returned.unit.dataset.previous,'cm');
+  assert.equal(returned.unitAtRowRestore(),'cm');
+  assert.deepEqual(returned.unitLabels.map(label=>label.textContent),['cm','cm']);
+  assert.deepEqual(returned.headings.map(label=>label.textContent),['Length (cm)','Width (cm)','Height (cm)','Door width (cm)']);
 });
 test('missing handoff does not silently fill sample; submitted result is never overwritten',()=>{
   const storage=new Map();

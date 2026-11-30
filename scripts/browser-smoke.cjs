@@ -22,6 +22,39 @@ async function main() {
     await page.screenshot({ path: initialScreenshot });
     const firstFold = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, entry: !!document.querySelector('.entry-panel'), preview: !!document.querySelector('.empty-preview') }));
     if (!firstFold.entry || !firstFold.preview || firstFold.scroll > firstFold.width) throw new Error(`Initial first fold missing entry/preview or overflows: ${JSON.stringify(firstFold)}`);
+    const checkContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const check = await checkContext.newPage();
+      await check.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      const shortcuts = check.getByRole('navigation', { name: 'Other planning tools' });
+      const linkLayout = await shortcuts.evaluate(nav =>
+        [...nav.querySelectorAll('a')].map(link => [...link.getClientRects()].map(rect => ({ x: rect.left, right: rect.right }))));
+      if (linkLayout.length !== 2 || linkLayout.some(rects => rects.length !== 1 || rects[0].x < 0 || rects[0].right > 390)) {
+        throw new Error('Mobile planning shortcuts are fragmented or overflowing');
+      }
+      await check.locator('#dimension-unit').selectOption('cm');
+      for (const [name,value] of Object.entries({ item_id: 'CM-RESTORE', name: 'Synthetic crate', length_mm: '60', width_mm: '40', height_mm: '30', weight_kg: '10', quantity: '2' })) {
+        await check.locator('#cargo-rows tr').first().locator('[data-field="' + name + '"]').fill(value);
+      }
+      await check.getByRole('button', { name: 'Copy cargo to multi-container planner' }).click();
+      if (!(await check.locator('#multi-copy-csv').inputValue()).includes('CM-RESTORE,Synthetic crate,600,400,300,10.000,2,')) {
+        throw new Error('Multi-container export is not in canonical millimetres');
+      }
+      await check.getByRole('link', { name: /Single-container interactive workspace/ }).click();
+      for (const marker of await check.locator('[data-editor-unit]').all()) {
+        if (await marker.innerText() !== 'cm') throw new Error('Restored editor displays the wrong dimension unit');
+      }
+      const restoredLength = check.locator('#cargo-rows tr').first().locator('[data-field="length_mm"]');
+      if (await check.locator('#dimension-unit').inputValue() !== 'cm' || await restoredLength.inputValue() !== '60' ||
+          await restoredLength.getAttribute('aria-label') !== 'Row 1: Length (cm)' ||
+          await check.locator('[data-dimension-heading="Door width"]').textContent() !== 'Door width (cm)') {
+        throw new Error('Restoring the single-container draft changed its dimensions or left stale labels');
+      }
+      await check.locator('#dimension-unit').selectOption('mm');
+      if (await restoredLength.inputValue() !== '600') throw new Error('Restored cm cargo did not convert to mm exactly once');
+    } finally {
+      await checkContext.close();
+    }
     const forecastFixture = {status:'forecast',requested_coordinates:{latitude:12.5,longitude:72.5},forecast_grid_coordinates:{latitude:12.25,longitude:72.75},valid_at:'2026-10-04T12:00:00Z',retrieved_at:'2026-10-04T11:00:00Z',wave_height_m:null,wave_period_s:4.2,wave_direction_deg:180,source:{name:'Open-Meteo test fixture',url:'https://open-meteo.com/en/docs/marine-weather-api',model:'Best Match (fixture)',model_attribution:'Fixture attribution',model_attribution_url:'https://open-meteo.com/en/docs/marine-weather-api#data-sources'},cached:false,notice:'Mocked browser fixture; no provider request was sent.'};
     await page.route('**/weather/', route => route.fulfill({ status:200,contentType:'application/json',body:JSON.stringify(forecastFixture) }));
     await page.locator('[name="latitude"]').fill('12.5');

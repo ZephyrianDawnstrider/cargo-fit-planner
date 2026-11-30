@@ -19,6 +19,22 @@ INPUT_FIELDS = ('cargo_csv', 'container_id', 'max_containers', 'custom_profile_j
                 'allowances_json', 'packing_watch', *single.SHIPMENT_FIELDS, *RATE_FIELDS)
 
 
+PLANNING_STOP_TEXT = {
+    'all_eligible_cargo_placed': 'All eligible cargo was placed.',
+    'candidate_budget_exhausted': 'The search limit was reached; more cargo might fit.',
+    'container_limit_reached': 'The selected container limit was reached; review the remaining items.',
+    'no_progress': 'The planner found no additional placement in this container type.',
+    'no_retryable_cargo': 'The remaining cargo needs review or does not fit this equipment.',
+    'no_eligible_cargo_fit': 'No eligible cargo was placed; see the remaining-item reasons.',
+}
+
+MULTI_CSV_PLANNING_FIELDS = (
+    'planning_stop_reason', 'planning_selected_method', 'watcher_status',
+    'watcher_baseline_placed', 'watcher_baseline_containers',
+    'watcher_trial_placed', 'watcher_trial_containers', 'watcher_selected_containers',
+)
+
+
 def _plan(data):
     # Never silently reinterpret a single-load allocation or edited placement.
     if data.get('allocation_json', '').strip():
@@ -117,6 +133,8 @@ def index(request):
             return single._busy_response()
         try:
             context['result'] = _plan(request.POST)
+            stop = context['result']['planning']['stop_reason']
+            context['planning_stop_text'] = PLANNING_STOP_TEXT.get(stop, 'See the remaining-item reasons.')
         except (ValueError, TypeError, UnicodeError) as exc:
             context['error'] = str(exc)
             status = 400
@@ -144,10 +162,21 @@ def _export(request, kind):
                       'equipment_json', 'planning_envelope_json', 'allowances_json', 'planning_notice',
                       'floor_concentrated_load_check', 'forklift_axle_load_check', 'unverified_checks_notice',
                       'special_handling_review_notice', 'whole_container_estimate', 'cost_currency', 'cost_status',
-                      'quote_json', 'pricing_notice', *single.SHIPMENT_FIELDS]
+                      'quote_json', 'pricing_notice', *single.SHIPMENT_FIELDS, *MULTI_CSV_PLANNING_FIELDS]
             out = io.StringIO(newline='')
             writer = csv.DictWriter(out, fieldnames=fields, extrasaction='ignore')
             writer.writeheader()
+            watcher = result.get('watcher') or {}
+            planning_fields = {
+                'planning_stop_reason': result['planning']['stop_reason'],
+                'planning_selected_method': 'watcher_trial' if watcher.get('status') == 'adopted' else 'baseline',
+                'watcher_status': watcher.get('status', 'not_requested'),
+                'watcher_baseline_placed': watcher.get('baseline_placed', result['totals']['placed_count']),
+                'watcher_baseline_containers': watcher.get('baseline_containers', len(result['loads'])),
+                'watcher_trial_placed': watcher.get('trial_placed'),
+                'watcher_trial_containers': watcher.get('trial_containers'),
+                'watcher_selected_containers': len(result['loads']),
+            }
             common = {'container_id': result['container']['id'],
                       'equipment_json': json.dumps(result['container'], ensure_ascii=False),
                       'planning_notice': result['planning']['notice'],
@@ -155,7 +184,7 @@ def _export(request, kind):
                       'floor_concentrated_load_check': 'UNVERIFIED', 'forklift_axle_load_check': 'UNVERIFIED',
                       'unverified_checks_notice': result['unverified_checks']['notice'],
                       'special_handling_review_notice': result['special_handling_review']['notice'],
-                      'quote_json': json.dumps(result['pricing']['quote'], ensure_ascii=False), **result['shipment']}
+                      'quote_json': json.dumps(result['pricing']['quote'], ensure_ascii=False), **result['shipment'], **planning_fields}
             for load in result['loads']:
                 for item in load['placed']:
                     writer.writerow(single._safe_csv_row({**item, **common, 'load_number': load['load_number'],

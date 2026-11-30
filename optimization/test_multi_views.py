@@ -94,6 +94,35 @@ class MultiViewsTests(SimpleTestCase):
             self.assertIn('Do not sum rows',row['pricing_notice'])
             self.assertTrue(json.loads(row['equipment_json']))
 
+    def test_csv_appends_planning_provenance_when_watcher_is_off_or_completes(self):
+        expected_fields = ['planning_stop_reason', 'planning_selected_method', 'watcher_status',
+                           'watcher_baseline_placed', 'watcher_baseline_containers',
+                           'watcher_trial_placed', 'watcher_trial_containers', 'watcher_selected_containers']
+        adopted = self.client.get('/multi/?demo=loading').context['snapshot']
+        for data, status, selected in [
+            (self.data(), 'not_requested', 'baseline'),
+            ({**self.data(), 'packing_watch': 'on'}, 'no_gain', 'baseline'),
+            (adopted, 'adopted', 'watcher_trial'),
+        ]:
+            with self.subTest(status=status):
+                result = self.client.post('/multi/export/json/', data).json()
+                result_csv = self.client.post('/multi/export/csv/', data)
+                self.assertEqual(result_csv.status_code, 200)
+                reader = csv.DictReader(io.StringIO(result_csv.content.decode()))
+                self.assertEqual(reader.fieldnames[-len(expected_fields):], expected_fields)
+                watcher = result.get('watcher', {})
+                expected = [
+                    result['planning']['stop_reason'], selected, status,
+                    watcher.get('baseline_placed', result['totals']['placed_count']),
+                    watcher.get('baseline_containers', len(result['loads'])),
+                    watcher.get('trial_placed'), watcher.get('trial_containers'), len(result['loads']),
+                ]
+                rows = list(reader)
+                self.assertEqual(len(rows), result['totals']['input_count'])
+                for row in rows:
+                    self.assertEqual([row[key] for key in expected_fields],
+                                     ['' if value is None else str(value) for value in expected])
+
     def test_scoped_per_container_quotes_and_total(self):
         data={**self.data(),**self.quote()}
         result=self.client.post('/multi/export/json/',data).json()

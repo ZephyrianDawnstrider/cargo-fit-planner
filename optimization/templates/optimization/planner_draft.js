@@ -52,8 +52,7 @@
             !['mm','cm','m'].includes(draft.unit) || !['csv','manual'].includes(draft.mode) ||
             typeof draft.csv !== 'string' || !draft.rows.every(row => row &&
               columns.every(field => typeof row[field] === 'string'))) return;
-        dimensionUnit.value = draft.unit;
-        dimensionUnit.dataset.previous = draft.unit;
+        renderDimensionUnit(draft.unit);
         setManualRows(draft.rows);
         csvEditor.value = draft.csv;
         if (draft.mode === 'csv') setCsvMode('Your single-container CSV draft was restored.');
