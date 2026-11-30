@@ -2,12 +2,20 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Multi-container planning · Cargo Fit Planner</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101923;color:#e8eef5}*{box-sizing:border-box}body{margin:0}main{max-width:1150px;margin:auto;padding:24px}a{color:#78dfdb}h1{font-size:clamp(1.7rem,4vw,2.7rem)}h2{margin-top:0}.panel{border:1px solid #405263;border-radius:12px;background:#172431;padding:20px;margin:20px 0}.notice{border-left:4px solid #e5b25a;background:#302b23;padding:14px}.error{color:#ffb4ac}label{display:block;margin:12px 0}input,select,textarea,button{font:inherit;max-width:100%;border:1px solid #63788c;border-radius:6px;padding:10px;background:#0e1823;color:inherit}input,select,textarea{width:100%}textarea{font:13px/1.6 monospace;resize:vertical}button{background:#214e58;cursor:pointer;min-height:44px}button:hover{background:#2e6672}summary{cursor:pointer;padding:8px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:16px}.scroll{overflow:auto;max-height:450px;border:1px solid #405263}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:10px;text-align:left;border-bottom:1px solid #405263}th{background:#223544;position:sticky;top:0}p{line-height:1.6}.muted{color:#b5c6d6}.exports{display:flex;gap:12px;flex-wrap:wrap}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics strong{font-size:1.6rem;display:block}code{overflow-wrap:anywhere}section,form,details,.grid>*{min-width:0}@media(max-width:500px){main{padding:12px}.panel{padding:14px}}
+
+.loading-preview{margin:18px 0;border:1px solid #405263;background:#101c27;border-radius:12px;padding:12px}
+.loading-preview summary{font-weight:700}.loading-preview svg{display:block;width:100%;min-height:135px;max-height:315px;margin:10px 0;background:#13232e;border-radius:8px}
+.loading-controls:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}.loading-preview button:disabled{opacity:.58;cursor:default}
+.loading-legend{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;color:#b5c6d6}.loading-status{min-height:1.5em;font-variant-numeric:tabular-nums}
 </style></head><body><main>
 <p><a href="{% url 'upload' %}">← Single-container interactive workspace</a></p>
 <h1>Plan successive containers</h1><p class="muted">One manifest. One selected dry-box profile. Up to five successive loads.</p>
-<div class="notice">A bounded sequential heuristic, not minimum-container or minimum-cost optimization. Special-handling cargo stays on manual review hold. No booking, dispatch approval, loading sequence or physical transport certification is produced.</div>
+<div class="notice">A bounded sequential heuristic, not minimum-container or minimum-cost optimization. Special-handling cargo stays on manual review hold. Numbered paths are static geometry previews, not loading instructions, booking, dispatch approval or transport certification.</div>
 <section class="panel"><h2>1. Enter the manifest and limits</h2>
 <p>The initial manifest is synthetic sample cargo. Paste a CSV using the <a href="{% url 'cargo-template' %}">existing manifest template</a>. Maximum 256 KiB, 100 source rows and 100 expanded units across the entire plan. Nothing is saved to an application database. No tracking or third-party lookup is triggered here.</p>
+
+<p><a href="{% url 'multi-plan' %}?demo=loading">Load the synthetic animation demo</a></p>
+{% if loading_demo %}<p class="notice">Wide-crates demo loaded: 10 invented crates, two containers. Select <strong>Plan successive containers</strong>, then play a checked loading order.</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <form method="post" action="{% url 'multi-plan' %}">{% csrf_token %}
 <div class="grid"><label>Equipment repeated for every load<select name="container_id">{% for p in profiles %}<option value="{{ p.id }}" {% if snapshot.container_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="custom_dry" {% if snapshot.container_id == 'custom_dry' %}selected{% endif %}>Custom measured closed dry box · unverified</option></select></label>
@@ -39,7 +47,26 @@
 <p>Payload: {{ load.totals.placed_weight_kg }} / {{ load.capacity.payload_limit_kg }} kg ({{ load.capacity.payload_used_percent }}% used; {{ load.capacity.payload_remaining_kg }} kg remaining). Nominal volume: {{ load.totals.placed_volume_m3|floatformat:3 }} / {{ load.capacity.nominal_volume_m3|floatformat:3 }} m³ ({{ load.capacity.nominal_volume_used_percent }}% used; {{ load.capacity.nominal_volume_remaining_m3|floatformat:3 }} m³ remaining).</p><p class="muted">{{ load.capacity.notice }}</p>
 {% if load.pricing.status == 'estimate' %}<p>Estimate: {{ load.pricing.currency }} {{ load.pricing.amount }}</p>{% else %}<p>Unpriced: {{ load.pricing.reason }}</p>{% endif %}
 {% if load.allowances %}<p class="notice">{{ load.allowances.notice }}</p>{% endif %}
-<p>Coordinates below are relative to this container. This stage is a tabular plan, not a batch 3D editor.</p>
-<div class="scroll" tabindex="0" aria-label="Container {{ load.load_number }} item coordinates"><table><thead><tr><th>Unit ID</th><th>Source ID</th><th>Name</th><th>X, Y, Z mm</th><th>DX, DY, DZ mm</th><th>Gross kg</th><th>Mass above kg</th></tr></thead><tbody>{% for p in load.placed %}<tr><td>{{ p.item_id }}</td><td>{{ p.source_item_id }}</td><td>{{ p.name }}</td><td>{{ p.x }}, {{ p.y }}, {{ p.z }}</td><td>{{ p.dx }}, {{ p.dy }}, {{ p.dz }}</td><td>{{ p.weight_kg }}</td><td>{{ p.supported_cargo_kg|default:0 }}</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}
+
+<h3>Numbered loading order</h3>
+{% with preview=load.loading_preview %}
+{% if preview.status == 'checked' %}
+<details open class="loading-preview" data-loading-player>
+  <summary>Play checked loading paths · {{ preview.steps|length }} steps</summary>
+  <p>{{ preview.notice }}</p>
+  <div class="loading-legend"><span>Closed end · inside container</span><span>Dashed line: door · staging floor to its right</span></div>
+  <svg role="img" aria-label="Top-down loading animation. Step numbers match the table below." viewBox="0 0 300 100"></svg>
+  <div class="loading-controls" data-controls hidden>
+    <button type="button" data-play>Play / resume</button><button type="button" data-pause>Pause</button>
+    <button type="button" data-next>Next crate</button><button type="button" data-reset>Reset</button>
+  </div>
+  <p class="loading-status muted" data-progress role="status">The numbered table below is available without playback.</p>
+  {{ preview|json_script:"" }}
+</details>
+{% else %}<p class="notice">{{ preview.message }}</p>{% endif %}
+{% endwith %}
+<p>Coordinates are relative to this container. This is not a batch 3D editor.</p>
+<div class="scroll" tabindex="0" aria-label="Container {{ load.load_number }} item coordinates"><table><thead><tr><th>Load step</th><th>Unit ID</th><th>Source ID</th><th>Name</th><th>X, Y, Z mm</th><th>DX, DY, DZ mm</th><th>Gross kg</th><th>Mass above kg</th></tr></thead><tbody>{% for p in load.placed %}<tr><td>{{ p.loading_order|default_if_none:'—' }}</td><td>{{ p.item_id }}</td><td>{{ p.source_item_id }}</td><td>{{ p.name }}</td><td>{{ p.x }}, {{ p.y }}, {{ p.z }}</td><td>{{ p.dx }}, {{ p.dy }}, {{ p.dz }}</td><td>{{ p.weight_kg }}</td><td>{{ p.supported_cargo_kg|default:0 }}</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}
 <section class="panel"><h2>Remaining cargo and review holds</h2>{% if result.unplaced %}<div class="scroll" tabindex="0" aria-label="Remaining cargo"><table><thead><tr><th>Unit ID</th><th>Name</th><th>Reason</th><th>Gross kg</th><th>Special handling</th></tr></thead><tbody>{% for p in result.unplaced %}<tr><td>{{ p.item_id }}</td><td>{{ p.name }}</td><td>{{ p.reason }}</td><td>{{ p.weight_kg }}</td><td>{% if p.is_dg %}DG hold; declaration {{ p.dg_declaration_reference|default:'unknown' }}. {% endif %}{% if p.requires_temperature_control %}Temperature-control hold: {{ p.temperature_min_c|default_if_none:'unknown' }} to {{ p.temperature_max_c|default_if_none:'unknown' }} °C, source {{ p.handling_source|default:'unknown' }}.{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>No units remain. This still does not constitute transport approval.</p>{% endif %}<p class="muted">No placement found is a heuristic result, not proof that another loading arrangement cannot fit. Full handling declarations and source references are retained in exports.</p></section>{% endif %}
+{% if result.loads %}<script>{% include "optimization/loading_playback.js" %}</script>{% endif %}
 </main></body></html>

@@ -10,6 +10,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
+from .loading_order import loading_order
 from .packing import CONTAINERS, DEMO_CSV, parse_csv
 from .pricing import RATE_FIELDS, quote_fields, estimate
 from . import mvp_views as single
@@ -52,6 +53,12 @@ def _plan(data):
     # Validate a supplied quote even when nothing can be placed.
     estimate({'container': result['container'], 'placed': [], 'totals': {}}, shipment, quote)
     for load in result['loads']:
+        order = load['loading_preview'] = loading_order(load)
+        numbers = {step['item_id']: step['number'] for step in order['steps']}
+        load['placed'].sort(key=lambda item: numbers.get(item['item_id'], 0))
+        for item in load['placed']:
+            item['loading_order'] = numbers.get(item['item_id'])
+            item['loading_path_status'] = order['status']
         single._with_unverified_floor_checks(load)
         load['pricing'] = estimate(load, shipment, quote)
         inner = load['container']['inside_mm']
@@ -94,6 +101,16 @@ def _context(data=None):
 @require_http_methods(['GET', 'POST'])
 def index(request):
     context = _context(request.POST if request.method == 'POST' else None)
+    if request.method == 'GET' and request.GET.get('demo') == 'loading':
+        from .benchmark import CASES, fixture
+        output = io.StringIO()
+        fields = ('item_id', 'name', 'length_mm', 'width_mm', 'height_mm', 'weight_kg',
+                  'quantity', 'orientation', 'floor_only', 'stackable')
+        writer = csv.DictWriter(output, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(dict(row, quantity=1) for row in fixture(CASES[0][1]))
+        context['snapshot'].update(cargo_csv=output.getvalue(), packing_watch='on')
+        context['loading_demo'] = True
     status = 200
     if request.method == 'POST':
         if not single._COMPUTE_SLOT.acquire(blocking=False):
@@ -117,7 +134,7 @@ def _export(request, kind):
             content = json.dumps(result, indent=2, allow_nan=False)
             mime = 'application/json; charset=utf-8'
         else:
-            fields = ['load_number', 'status', 'reason', 'item_id', 'source_item_id', 'name',
+            fields = ['load_number', 'loading_order', 'loading_path_status', 'status', 'reason', 'item_id', 'source_item_id', 'name',
                       'x', 'y', 'z', 'dx', 'dy', 'dz', 'length_mm', 'width_mm', 'height_mm',
                       'weight_kg', 'orientation', 'rotation_deg', 'load_unit_type', 'stackable', 'floor_only',
                       'max_supported_load_kg', 'stacking_rating_source', 'supported_cargo_kg',
