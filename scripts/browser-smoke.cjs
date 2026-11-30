@@ -40,6 +40,9 @@ async function main() {
       if (!(await check.locator('#multi-copy-csv').inputValue()).includes('CM-RESTORE,Synthetic crate,600,400,300,10.000,2,')) {
         throw new Error('Multi-container export is not in canonical millimetres');
       }
+      await check.locator('select[name=container_id]').selectOption('40hc');
+      await check.locator('input[name=max_containers]').fill('4');
+      await check.locator('input[name=packing_watch]').check();
       await check.getByRole('link', { name: /Single-container interactive workspace/ }).click();
       for (const marker of await check.locator('[data-editor-unit]').all()) {
         if (await marker.innerText() !== 'cm') throw new Error('Restored editor displays the wrong dimension unit');
@@ -52,6 +55,8 @@ async function main() {
       }
       await check.locator('#dimension-unit').selectOption('mm');
       if (await restoredLength.inputValue() !== '600') throw new Error('Restored cm cargo did not convert to mm exactly once');
+      await check.getByRole('link',{name:'Plan multiple containers',exact:true}).click();
+      if (await check.locator('select[name=container_id]').inputValue() !== '40hc' || await check.locator('input[name=max_containers]').inputValue() !== '4' || !await check.locator('input[name=packing_watch]').isChecked()) throw new Error('Multi round trip lost its basic settings');
     } finally {
       await checkContext.close();
     }
@@ -184,6 +189,19 @@ async function main() {
     const svgIds = await page.locator('#scene .box-face[data-item-id]').evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.itemId))].sort());
     if (JSON.stringify(tableIds) !== JSON.stringify(result.placed.map(item => item.item_id).sort()) || JSON.stringify(svgIds) !== JSON.stringify(tableIds)) throw new Error('Placed table and SVG item IDs differ');
     if (!(await page.locator('#scene-mode-note').innerText()).includes('Full container')) throw new Error('Full-container view is not the default');
+    const scene = page.locator('#scene');
+    const action = page.locator('#scene-action');
+    if (await action.inputValue() !== 'scroll' || await scene.evaluate(el=>getComputedStyle(el).touchAction) !== 'pan-y pinch-zoom') throw new Error('3D default must allow page scrolling');
+    const wheelCanceled = await scene.evaluate(el=>!el.dispatchEvent(new WheelEvent('wheel',{deltaY:300,cancelable:true})));
+    if (wheelCanceled) throw new Error('3D preview swallowed normal wheel scrolling');
+    await action.selectOption('orbit');
+    if (await scene.evaluate(el=>getComputedStyle(el).touchAction) !== 'none') throw new Error('Deliberate touch-orbit mode is unavailable');
+    await action.selectOption('scroll');
+    const edit = page.getByRole('button',{name:/Edit placement for/}).first();
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    if (await page.evaluate(()=>document.activeElement?.id) !== 'manual-x') throw new Error('Keyboard editing did not focus the placement controls');
+
     await page.getByRole('button', { name: 'Fit loaded cargo' }).click();
     const fitBounds = await page.locator('#scene').evaluate(scene => { const boxes=[...scene.querySelectorAll('.box-face[data-item-id]')].map(node=>node.getBBox());return {width:Math.max(...boxes.map(box=>box.x+box.width))-Math.min(...boxes.map(box=>box.x)),height:Math.max(...boxes.map(box=>box.y+box.height))-Math.min(...boxes.map(box=>box.y))}; });
     if (fitBounds.width < 100 || fitBounds.height < 60) throw new Error(`Cargo-fit boxes are not legible: ${JSON.stringify(fitBounds)}`);

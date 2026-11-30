@@ -2,6 +2,7 @@
 'use strict';
 let packed=JSON.parse(document.getElementById('packing-result').textContent);
 const scene=document.getElementById('scene'), ns='http://www.w3.org/2000/svg';
+const sceneAction=document.getElementById('scene-action');
 const controls=document.getElementById('manual-controls'), status=document.getElementById('layout-status');
 const palette=['#36b8b0','#f3bc5a','#94adf3','#d88dba','#80bd8d','#e8906e'];
 let selected=null, azimuth=45, elevation=25, zoom=1, full=true, busy=false, drag=null, transform=null, previous=null;
@@ -25,7 +26,7 @@ function draw(){
  const fit=corners(0,0,0,...bounds).map(raw),xs=fit.map(p=>p[0]),ys=fit.map(p=>p[1]),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
  const scale=zoom*Math.min(680/(Math.max(...xs)-Math.min(...xs)||1),340/(Math.max(...ys)-Math.min(...ys)||1));
  const project=p=>{const q=raw(p);return[380+(q[0]-cx)*scale,220-(q[1]-cy)*scale,q[2]];};
- transform={scale,ca,sa,ce,se};scene.replaceChildren(el('title',{id:'scene-title'},'Interactive 3D cargo layout'),el('desc',{id:'scene-description'},'Drag to orbit or choose planar box movement. Translucent walls show the equipment bounds. Manual moves require server validation.'));
+ transform={scale,ca,sa,ce,se};scene.replaceChildren(el('title',{id:'scene-title'},'Interactive 3D cargo layout'),el('desc',{id:'scene-description'},'Choose a drag mode to orbit or move a box. Use the Zoom slider or plus and minus keys to zoom. Translucent walls show the equipment bounds. Manual moves require server validation.'));
  const faces=[],faceIndices=[[0,1,2,3],[4,7,6,5],[0,4,5,1],[3,2,6,7],[0,3,7,4],[1,5,6,2]];
  function cube(points,id,color,shell=false){faceIndices.forEach((indices,index)=>{const pts=indices.map(i=>project(points[i]));faces.push({points:pts,id,color,shell,index,depth:pts.reduce((sum,p)=>sum+p[2],0)/4});});}
  cube(corners(0,0,0,c.length,c.width,c.height),null,'#7db8ce',true);
@@ -63,14 +64,16 @@ async function validate(candidate){
 byId('manual-apply').addEventListener('click',()=>{if(!selected||busy)return;const inputs=['x','y','z'].map(k=>byId('manual-'+k).value);if(inputs.some(v=>!v.trim())){status.textContent='Enter all three coordinates.';return;}const values=inputs.map(Number);if(values.some(v=>!Number.isSafeInteger(v)||v<0)){status.textContent='Use non-negative whole millimetres.';return;}const edits=layout(packed),p=edits.find(p=>p.item_id===selected);[p.x,p.y,p.z]=values;p.rotation_deg=Number(byId('manual-rotation').value);validate(edits);});
 const undo=document.createElement('button');undo.id='manual-undo';undo.type='button';undo.className='secondary';undo.textContent='Undo last accepted edit';undo.disabled=true;controls.after(undo);undo.addEventListener('click',()=>{if(previous)validate(layout(previous));});
 function point(event){const matrix=scene.getScreenCTM();if(!matrix)return[0,0];const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());return[p.x,p.y];}
-scene.addEventListener('pointerdown',event=>{if(busy||event.button!==0)return;const id=event.target.closest('[data-item-id]')?.dataset.itemId;if(id){selected=id;selection();}const [x,y]=point(event);drag={x,y,azimuth,elevation,mode:byId('scene-action').value,id,baseline:structuredClone(packed),transform:{...transform},moved:false};scene.setPointerCapture(event.pointerId);});
+function updateTouchMode(){const enabled=sceneAction.value!=='scroll';scene.dataset.dragEnabled=String(enabled);scene.style.touchAction=enabled?'none':'pan-y pinch-zoom';}
+sceneAction.addEventListener('change',updateTouchMode);updateTouchMode();
+scene.addEventListener('click',event=>{if(!busy&&sceneAction.value==='scroll'){const id=event.target.closest('[data-item-id]')?.dataset.itemId;if(id)window.setCargoSelection(id);}});
+scene.addEventListener('pointerdown',event=>{if(busy||event.button!==0||sceneAction.value==='scroll')return;const id=event.target.closest('[data-item-id]')?.dataset.itemId;if(id){selected=id;selection();}const [x,y]=point(event);drag={x,y,azimuth,elevation,mode:byId('scene-action').value,id,baseline:structuredClone(packed),transform:{...transform},moved:false};scene.setPointerCapture(event.pointerId);});
 scene.addEventListener('pointermove',event=>{if(!drag)return;const [x,y]=point(event),dx=x-drag.x,dy=y-drag.y;if(Math.abs(dx)+Math.abs(dy)<3)return;drag.moved=true;if(drag.mode==='orbit'){azimuth=drag.azimuth+dx*.35;elevation=Math.max(10,Math.min(85,drag.elevation-dy*.25));byId('scene-elevation').value=elevation;draw();}else if(drag.id&&transform){const p=packed.placed.find(p=>p.item_id===drag.id),base=drag.baseline.placed.find(p=>p.item_id===drag.id),t=drag.transform,u=dx/t.scale,v=dy/(t.scale*t.se);p.x=Math.round((base.x+t.ca*u+t.sa*v)/10)*10;p.y=Math.round((base.y-t.sa*u+t.ca*v)/10)*10;draw();status.textContent='Tentative XY move · release to validate. Height is unchanged.';}});
 scene.addEventListener('pointerup',event=>{if(!drag)return;const finished=drag;drag=null;scene.releasePointerCapture(event.pointerId);if(finished.mode==='move'&&finished.moved&&finished.id){const candidate=layout(packed);packed=finished.baseline;validate(candidate);}else{selection();draw();}});
 scene.addEventListener('pointercancel',()=>{if(drag){packed=drag.baseline;drag=null;selection();draw();}});
-scene.addEventListener('wheel',event=>{event.preventDefault();zoom=Math.max(.6,Math.min(3,zoom*(event.deltaY<0?1.1:.9)));byId('scene-zoom').value=zoom;draw();},{passive:false});
 byId('scene-zoom').addEventListener('input',event=>{zoom=Number(event.target.value);draw();});byId('scene-elevation').addEventListener('input',event=>{elevation=Number(event.target.value);draw();});
 byId('rotate-scene').addEventListener('click',()=>{azimuth=45;elevation=25;zoom=1;byId('scene-zoom').value=1;byId('scene-elevation').value=25;draw();});
 byId('toggle-scene-scale').addEventListener('click',event=>{full=!full;event.currentTarget.textContent=full?'Fit loaded cargo':'Show full container';byId('scene-mode-note').textContent=full?'Full translucent equipment envelope. Door end marked in amber.':'Camera fitted to cargo; container remains visible and may extend beyond viewport.';draw();});
-scene.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-'].includes(event.key)){event.preventDefault();if(event.key==='ArrowLeft')azimuth-=10;if(event.key==='ArrowRight')azimuth+=10;if(event.key==='ArrowUp')elevation=Math.min(85,elevation+5);if(event.key==='ArrowDown')elevation=Math.max(10,elevation-5);if(event.key==='+')zoom=Math.min(3,zoom+.1);if(event.key==='-')zoom=Math.max(.6,zoom-.1);draw();}});
+scene.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-'].includes(event.key)){event.preventDefault();if(event.key==='ArrowLeft')azimuth-=10;if(event.key==='ArrowRight')azimuth+=10;if(event.key==='ArrowUp')elevation=Math.min(85,elevation+5);if(event.key==='ArrowDown')elevation=Math.max(10,elevation-5);if(event.key==='+')zoom=Math.min(3,zoom+.1);if(event.key==='-')zoom=Math.max(.6,zoom-.1);byId('scene-zoom').value=zoom;byId('scene-elevation').value=elevation;draw();}});
 selection();draw();
 })();

@@ -2,14 +2,15 @@
   'use strict';
   const draftKey = 'cargo-fit-single-draft-v1';
   const copyKey = 'cargo-fit-multi-copy-v1';
-  const multiKey = 'cargo-fit-multi-draft-v1';
+  const multiKey = 'cargo-fit-multi-draft-v2';
+  const legacyMultiKey = 'cargo-fit-multi-draft-v1';
   const maxBytes = 262144;
   const byteLength = value => new TextEncoder().encode(value).length;
   const read = key => {
     try { return sessionStorage.getItem(key); } catch (_) { return null; }
   };
-  const write = (key, value) => {
-    if (byteLength(value) > maxBytes) throw new Error('This cargo list is too large to carry between planners.');
+  const write = (key, value, limit = maxBytes) => {
+    if (byteLength(value) > limit) throw new Error('This cargo list is too large to carry between planners.');
     try { sessionStorage.setItem(key, value); }
     catch (_) { throw new Error('This browser could not save a cargo draft in this tab. Your current list is unchanged.'); }
   };
@@ -65,31 +66,59 @@
   const feedback = document.getElementById('planner-draft-feedback');
   if (!target || !feedback) return;
   const returnLink = document.querySelector('[data-preserve-multi-draft]');
+  const fields = document.getElementById('multi-plan-form')?.elements;
+  const equipment = fields?.namedItem('container_id');
+  const maxContainers = fields?.namedItem('max_containers');
+  const watcher = fields?.namedItem('packing_watch');
+  function readMultiDraft() {
+    const raw = read(multiKey);
+    if (raw !== null) {
+      try {
+        const saved = JSON.parse(raw);
+        if (saved && typeof saved.manifest === 'string' && byteLength(saved.manifest) <= maxBytes) return saved;
+      } catch (_) { /* an invalid saved value is not restored */ }
+    }
+    const legacy = read(legacyMultiKey);
+    return legacy !== null && byteLength(legacy) <= maxBytes ? {manifest:legacy} : null;
+  }
+  function restoreSettings(saved) {
+    if (equipment && [...equipment.options].some(option => option.value === saved.containerId)) equipment.value = saved.containerId;
+    if (maxContainers && typeof saved.maxContainers === 'string' &&
+        (saved.maxContainers === '' || Number.isFinite(Number(saved.maxContainers)))) maxContainers.value = saved.maxContainers;
+    if (watcher && typeof saved.watch === 'boolean') watcher.checked = saved.watch;
+  }
   if (returnLink && params.get('demo') !== 'loading') {
     returnLink.addEventListener('click', event => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      try { write(multiKey, target.value); }
+      try {
+        if (byteLength(target.value) > maxBytes) throw new Error('This cargo list is too large to carry between planners.');
+        write(multiKey, JSON.stringify({manifest:target.value, containerId:equipment?.value,
+          maxContainers:maxContainers?.value, watch:watcher?.checked}), maxBytes * 6 + 1024);
+      }
       catch (error) { event.preventDefault(); feedback.textContent = error.message; }
     });
   }
   const copying = params.get('from') === 'single';
   const restoring = params.get('restore') === 'multi';
   if ((!copying && !restoring) || document.getElementById('multi-submitted-result')) return;
-  const manifest = read(copying ? copyKey : multiKey);
+  const saved = readMultiDraft();
+  const manifest = copying ? read(copyKey) : saved?.manifest ?? null;
   if (manifest !== null && byteLength(manifest) <= maxBytes) {
-    const savedMulti = copying ? read(multiKey) : null;
+    const savedMulti = copying ? saved?.manifest ?? null : null;
     if (savedMulti !== null && savedMulti !== manifest && byteLength(savedMulti) <= maxBytes &&
         !window.confirm('Replace the saved multi-container cargo list with cargo copied from the single-container planner? Choose Cancel to keep your saved list.')) {
       target.value = savedMulti;
+      restoreSettings(saved);
       target.dispatchEvent(new Event('input', {bubbles: true}));
       feedback.textContent = 'Copy canceled. Your saved multi-container cargo list was kept.';
       return;
     }
     target.value = manifest;
+    if (restoring && !copying) restoreSettings(saved);
     target.dispatchEvent(new Event('input', {bubbles: true}));
     feedback.textContent = copying
       ? 'Cargo copied from the single-container planner. Choose equipment and settings, then select Plan containers. Only the cargo list was copied.'
-      : 'Your multi-container cargo draft was restored. Choose settings and plan again for results.';
+      : 'Your multi-container draft was restored. Review measured dimensions, allowances, shipment details and quote before planning; those fields were not saved.';
   } else if (copying) {
     target.value = '';
     feedback.textContent = 'No copied cargo is available in this tab. Paste your cargo CSV or return to the single-container planner.';

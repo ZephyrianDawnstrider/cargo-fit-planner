@@ -259,13 +259,35 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertContains(response, "BOX-001")
         self.assertContains(response, "3D placement preview")
         self.assertContains(response, "Reset camera")
+        self.assertContains(response, "Scroll page (default)")
+        self.assertContains(response, "touch-action:pan-y pinch-zoom")
+        self.assertContains(response, "Edit placement button to jump directly")
         self.assertContains(response, "source rows")
-        self.assertContains(response, "expanded input")
+        self.assertContains(response, "pieces requested")
         self.assertContains(response, "Capacity, weight and container details")
         self.assertContains(response, 'aria-labelledby="scene-title scene-description"')
         html = response.content.decode("utf-8")
         self.assertEqual(html.count('name="cargo_csv" value='), 2)
         self.assertIn('name="cargo_csv" value="item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation', html)
+
+    def test_dimension_failures_explain_door_interior_and_orientation(self):
+        cargo = "\n".join((
+            "item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation",
+            "DOOR,Tall,1000,1000,2300,1,1,false,fixed",
+            "LENGTH,Long,6500,1000,500,1,1,false,fixed",
+            "YAW,Wide yaw,6500,2350,500,1,1,false,yaw",
+        ))
+        single = self.client.post(reverse("upload"), {"cargo_csv": cargo, "container_id": "20std"})
+        multi = self.client.post(reverse("multi-plan"), {"cargo_csv": cargo, "container_id": "20std", "max_containers": "2"})
+        for response in (single, multi):
+            with self.subTest(view=response.request["PATH_INFO"]):
+                self.assertContains(response, "Door height: needs 2300 mm")
+                self.assertContains(response, "Inside length: needs 6500 mm")
+                self.assertContains(response, "90° yaw: Door width: needs 6500 mm")
+                result = {row["item_id"]: row for row in response.context["result"]["unplaced"]}
+                self.assertEqual(result["DOOR-001"]["reason"], "door_or_container_dimensions")
+                self.assertTrue(all(b.startswith("Door height") for b in result["DOOR-001"]["dimension_failures"][0]["blockers"]))
+                self.assertTrue(all(b.startswith("Inside length") for b in result["LENGTH-001"]["dimension_failures"][0]["blockers"]))
 
     def test_invalid_input_is_shown_as_validation_error(self):
         response = self.client.post(reverse("upload"), {"cargo_csv": "not,a,valid,header\n"})

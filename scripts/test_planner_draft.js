@@ -14,6 +14,15 @@ function control(value='') {
 const click = {button:0,preventDefault(){this.prevented=true;}};
 function page(storage, search, {single=false, result=false, blocked=false, confirmReplacement=true}={}) {
   const feedback=control(), button=single?control():null, csv=control(single?'':'sample'), link=control(), unit=control('cm'), mode=control('manual');
+  const fields={
+    container_id:{...control('20std'), options:[{value:'20std'},{value:'40hc'}]},
+    max_containers:control('2'),
+    packing_watch:{...control(),checked:false},
+    shipment_reference:control('PRIVATE REFERENCE'),
+    quote_amount:control('PRIVATE QUOTE'),
+    custom_profile_json:control('PRIVATE PROFILE'),
+    allowances_json:control('PRIVATE ALLOWANCE')
+  };
   let assigned=null, restored=null, unitAtRowRestore=null;
   const unitLabels=[control(),control()];
   unitLabels.forEach(label=>{label.textContent='mm';});
@@ -24,7 +33,7 @@ function page(storage, search, {single=false, result=false, blocked=false, confi
     document:{
       getElementById(id){return ({
         'copy-cargo-to-multi':button, 'planner-draft-feedback':feedback, 'multi-copy-csv':single?null:csv,
-        'multi-submitted-result':result?{}:null,
+        'multi-submitted-result':result?{}:null, 'multi-plan-form':single?null:{elements:{namedItem:name=>fields[name]}},
       })[id]??null;},
       querySelector:()=>link, querySelectorAll:selector=>({
         '[data-editor-unit]':unitLabels, '[data-dimension-heading]':headings,
@@ -37,7 +46,7 @@ function page(storage, search, {single=false, result=false, blocked=false, confi
     setCsvMode:()=>{},
   };
   vm.runInNewContext(section+script,context);
-  return {button, feedback, csv, link, unit, assigned:()=>assigned, restored:()=>restored, unitAtRowRestore:()=>unitAtRowRestore, unitLabels, headings, prompts};
+  return {button, feedback, csv, link, unit, fields, assigned:()=>assigned, restored:()=>restored, unitAtRowRestore:()=>unitAtRowRestore, unitLabels, headings, prompts};
 }
 test('explicit copy keeps the source draft and restores receiver without submitting',()=>{
   const storage=new Map();
@@ -93,4 +102,34 @@ test('confirmed distinct copy applies, but identical or ordinary restores need n
   const identical=page(storage,'?from=single');
   assert.equal(identical.prompts.length,0);
   assert.equal(identical.csv.value,copied);
+});
+
+test('multi round trip restores only allowlisted options alongside its own manifest',()=>{
+  const storage=new Map();
+  const multi=page(storage,'');
+  multi.fields.container_id.value='40hc';
+  multi.fields.max_containers.value='4';
+  multi.fields.packing_watch.checked=true;
+  multi.csv.value='item_id\\nMULTI\\n'.replaceAll('\\n','\n');
+  multi.link.click({...click});
+  const saved=storage.get('cargo-fit-multi-draft-v2');
+  assert.doesNotMatch(saved,/PRIVATE/);
+  assert.deepEqual(JSON.parse(saved),{manifest:multi.csv.value,containerId:'40hc',maxContainers:'4',watch:true});
+  const restored=page(storage,'?restore=multi');
+  assert.equal(restored.csv.value,multi.csv.value);
+  assert.equal(restored.fields.container_id.value,'40hc');
+  assert.equal(restored.fields.max_containers.value,'4');
+  assert.equal(restored.fields.packing_watch.checked,true);
+  assert.match(restored.feedback.textContent,/not saved/);
+  page(storage,'',{single:true}).button.click();
+  const copied=page(storage,'?from=single');
+  assert.equal(copied.csv.value,'item_id\\nOWN\\n'.replaceAll('\\n','\n'));
+  assert.equal(copied.fields.container_id.value,'20std');
+  assert.equal(copied.fields.max_containers.value,'2');
+  assert.equal(copied.fields.packing_watch.checked,false);
+  const canceled=page(storage,'?from=single',{confirmReplacement:false});
+  assert.equal(canceled.csv.value,multi.csv.value);
+  assert.equal(canceled.fields.container_id.value,'40hc');
+  assert.equal(canceled.fields.max_containers.value,'4');
+  assert.equal(canceled.fields.packing_watch.checked,true);
 });

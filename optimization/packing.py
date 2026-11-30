@@ -526,6 +526,22 @@ def _fits_door_and_container(item: dict[str, Any], container: dict[str, Any]) ->
     )
 
 
+def _dimension_failures(item: dict[str, Any], container: dict[str, Any]) -> list[dict[str, Any]]:
+    """List the failed modeled checks for each allowed orientation; no path guarantee."""
+    attempts = []
+    for length, width, rotation in _orientations(item):
+        height = item["height_mm"]
+        checks = (("Door width", width, container["door_mm"]["width"]),
+                  ("Door height", height, container["door_mm"]["height"]),
+                  ("Inside length", length, container["inside_mm"]["length"]),
+                  ("Inside width", width, container["inside_mm"]["width"]),
+                  ("Inside height", height, container["inside_mm"]["height"]))
+        attempts.append({"orientation": "90° yaw" if rotation == "yaw" else "As entered",
+                         "blockers": [f"{label}: needs {size:g} mm, limit {limit:g} mm"
+                                      for label, size, limit in checks if size > limit]})
+    return attempts
+
+
 def _stacking_violation(placed, *, loads_out=None):
     """Shared bounded single-support tree check; returns (code, message, IDs) or None.
 
@@ -717,7 +733,8 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
             unplaced.append({**item, "reason": "payload_limit"})
             continue
         if not _fits_door_and_container(item, container):
-            unplaced.append({**item, "reason": "door_or_container_dimensions"})
+            unplaced.append({**item, "reason": "door_or_container_dimensions",
+                             "dimension_failures": _dimension_failures(item, container)})
             continue
         if search_exhausted:
             unplaced.append({**item, "reason": "search_budget_exhausted"})
