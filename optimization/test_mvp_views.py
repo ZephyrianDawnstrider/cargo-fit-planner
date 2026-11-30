@@ -85,6 +85,25 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertEqual(export.status_code, 200)
         self.assertContains(response, "Excel pallet")
 
+    def test_repack_keeps_only_the_new_successful_snapshot_exportable(self):
+        submitted = "item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n"
+        submitted += "BOX,Sample box,600,400,350,18,4,true,yaw\n"
+        old_plan = self.client.post(reverse("upload"), {"cargo_csv": submitted})
+        self.assertContains(old_plan, 'id="submitted-result"')
+        self.assertContains(old_plan, 'id="draft-result-notice" class="hold-notice" hidden')
+        self.assertContains(old_plan, 'id="draft-result-status" role="status"')
+        self.assertContains(old_plan, 'class="panel remaining-panel" data-submitted-result')
+        self.assertContains(old_plan, 'class="panel placed-panel" data-submitted-result')
+        self.assertEqual(old_plan.context["result"]["totals"]["placed_weight_kg"], 72.0)
+        invalid = self.client.post(reverse("upload"), {"cargo_csv": submitted.replace(",18,", ",invalid,")})
+        self.assertNotContains(invalid, 'id="submitted-result"')
+        self.assertNotContains(invalid, 'class="export-form"')
+        revised = self.client.post(reverse("upload"), {"cargo_csv": submitted.replace(",18,", ",190,")})
+        self.assertEqual(revised.context["result"]["totals"]["placed_weight_kg"], 760.0)
+        export = self.client.post(reverse("export-json"), {"cargo_csv": revised.context["cargo_csv"]})
+        self.assertEqual(export.status_code, 200)
+        self.assertEqual({item["weight_kg"] for item in export.json()["placed"]}, {190.0})
+
     def test_selected_40hc_profile_and_shipment_references_are_in_immutable_exports(self):
         source = (
             "item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n"

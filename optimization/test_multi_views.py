@@ -23,13 +23,34 @@ class MultiViewsTests(SimpleTestCase):
             rate_source='Synthetic fixture',rate_included='Fixture charge',rate_excluded='Tax excluded')
 
     def test_get_and_rendered_plan(self):
-        self.assertContains(self.client.get('/multi/'),'Plan successive containers')
+        page = self.client.get('/multi/')
+        self.assertContains(page, 'Plan multiple containers')
+        self.assertContains(page, '>Try the loading demo</a>')
+        self.assertContains(page, 'name="cargo_csv"')
+        self.assertNotContains(page, 'class="demo-cargo"')
         r=self.client.post('/multi/',self.data())
         self.assertEqual(r.status_code,200,r.content)
         for text in ('Container 1','Container 2','1</strong>units remaining','container_limit_reached',
                      'UNVERIFIED','Export full plan JSON','not a batch 3D editor','Do not sum repeated row estimates'):
             self.assertContains(r,text)
         self.assertIn('no-store',r['Cache-Control'])
+
+    def test_demo_reveals_preview_after_planning_without_hiding_normal_cargo(self):
+        demo = self.client.get('/multi/?demo=loading')
+        self.assertContains(demo, '<details class="demo-cargo"><summary>View or edit demo cargo and settings</summary>')
+        self.assertContains(demo, '<button type="submit" autofocus>Plan the demo</button>')
+        preview = self.client.post('/multi/', demo.context['snapshot'])
+        self.assertContains(preview, '10</strong>units placed')
+        self.assertContains(preview, '2</strong>containers used')
+        self.assertContains(preview, 'href="#loading-order-1">Open loading preview</a>')
+        self.assertContains(preview, 'id="loading-order-1" tabindex="-1"')
+        self.assertContains(preview, 'Floor concentrated loads: UNVERIFIED')
+        self.assertNotContains(preview, 'class="demo-cargo"')
+
+        failed = self.client.post('/multi/', {**demo.context['snapshot'], 'cargo_csv': ''})
+        self.assertContains(failed, 'role="alert"', status_code=400)
+        self.assertContains(failed, 'name="cargo_csv"', status_code=400)
+        self.assertNotContains(failed, 'class="demo-cargo"', status_code=400)
 
     def test_authoritative_json_csv_conservation(self):
         data=self.data();r=self.client.post('/multi/export/json/',data)

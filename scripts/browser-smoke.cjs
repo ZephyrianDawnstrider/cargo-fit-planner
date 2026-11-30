@@ -105,7 +105,7 @@ async function main() {
     await page.locator('[name="shipment_reference"]').fill('=SHIP-42');
     await page.locator('[name="booking_reference"]').fill('BOOK-17');
     await page.locator('[name="bill_of_lading"]').fill('BOL-5');
-    await page.getByRole('button', { name: 'Pack cargo' }).click();
+    await page.locator('#pack-cargo').click();
     await page.locator('#packing-result').waitFor({ state: 'attached' });
     const result = JSON.parse(await page.locator('#packing-result').textContent());
     if (result.container.id !== '40hc' || result.totals.input_count !== 9 || result.totals.unplaced_count + result.totals.placed_count !== 9 || result.readiness !== 'manual_compliance_hold' || result.totals.manual_compliance_hold_count !== 1) throw new Error(`Unexpected manual packing result: ${JSON.stringify({container:result.container,totals:result.totals,readiness:result.readiness})}`);
@@ -138,7 +138,19 @@ async function main() {
     await page.screenshot({ path: mobileScreenshot, fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1050 });
 
+    const assertStale = async label => {
+      await page.locator('#draft-result-notice').waitFor({ state: 'visible' });
+      if (!(await page.locator('#draft-result-status').innerText()).includes('Inputs changed')) throw new Error(`${label}: no explanation for stale result`);
+      for (const selector of ['#submitted-result', '#scene', '.remaining-panel', '.placed-panel']) {
+        if (await page.locator(selector).isVisible()) throw new Error(`${label}: stale result is still visible in ${selector}`);
+      }
+      for (const button of await page.locator('.export-form button').all()) {
+        if (await button.isEnabled()) throw new Error(`${label}: stale export remains enabled`);
+      }
+    };
     await rows.nth(0).locator('[data-field="name"]').fill('Edited after pack');
+    await assertStale('Cargo edit');
+    if (await rows.nth(0).locator('[data-field="name"]').evaluate(e => e !== document.activeElement)) throw new Error('Dirty state stole focus from cargo editor');
     await page.locator('#container-selector').selectOption('20std');
     await page.locator('summary').filter({ hasText: 'Shipment and document references' }).click();
     await page.getByLabel('Shipment reference').fill('CHANGED-AFTER-PACK');
@@ -149,20 +161,24 @@ async function main() {
     await blankWeight.locator('[data-field="length_mm"]').fill('100');
     await blankWeight.locator('[data-field="width_mm"]').fill('100');
     await blankWeight.locator('[data-field="height_mm"]').fill('100');
-    await page.getByRole('button', { name: 'Pack cargo' }).click();
+    await page.locator('#pack-cargo').click();
     if (!(await page.locator('#manual-feedback').innerText()).includes('weight in kilograms is required')) throw new Error('Missing manual weight was not rejected');
     await blankWeight.getByRole('button', { name: 'Remove cargo row' }).click();
+    await assertStale('Failed repack and removed row');
+    await page.getByRole('button', { name: 'Pack updated cargo' }).click();
+    await page.locator('#submitted-result').waitFor({ state: 'visible' });
+    if (await page.locator('#draft-result-notice').isVisible()) throw new Error('Successful repack did not clear stale warning');
     const [csvDownload] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export item CSV' }).click()]);
     const exportedCsv = await fs.readFile(await csvDownload.path(), 'utf8');
     const [jsonDownload] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export packing JSON' }).click()]);
     const exportedJson = JSON.parse(await fs.readFile(await jsonDownload.path(), 'utf8'));
-    if (!exportedCsv.includes('PASTE-001') || exportedCsv.includes('Edited after pack') || !exportedCsv.includes("'=SHIP-42") || !exportedCsv.includes('40hc,') || exportedCsv.includes('CHANGED-AFTER-PACK')) throw new Error('CSV export differs from visible-result snapshot');
-    if (exportedJson.totals.input_count !== 9 || exportedJson.placed.some(item => item.name === 'Edited after pack') || exportedJson.container.id !== '40hc' || exportedJson.shipment.shipment_reference !== '=SHIP-42' || exportedJson.readiness !== 'manual_compliance_hold') throw new Error('JSON export differs from visible-result snapshot');
+    if (!exportedCsv.includes('PASTE-001') || !exportedCsv.includes('Edited after pack') || !exportedCsv.includes('20std,') || !exportedCsv.includes('CHANGED-AFTER-PACK')) throw new Error('CSV export differs from visible-result snapshot');
+    if (exportedJson.totals.input_count !== 9 || !exportedJson.placed.some(item => item.name === 'Edited after pack') || exportedJson.container.id !== '20std' || exportedJson.shipment.shipment_reference !== 'CHANGED-AFTER-PACK' || exportedJson.readiness !== 'manual_compliance_hold') throw new Error('JSON export differs from visible-result snapshot');
 
     await page.locator('#csv-file').setInputFiles(csvPath);
     const fixtureCsv = await fs.readFile(csvPath, 'utf8');
     await page.waitForFunction(expected => document.querySelector('#csv-editor').value.replace(/\r\n/g, '\n') === expected.replace(/\r\n/g, '\n'), fixtureCsv);
-    await page.getByRole('button', { name: 'Pack cargo' }).click();
+    await page.locator('#pack-cargo').click();
     await page.locator('#packing-result').waitFor({ state: 'attached' });
     const csvImportResult = JSON.parse(await page.locator('#packing-result').textContent());
     if (csvImportResult.totals.input_count !== 5) throw new Error('CSV import workflow did not use imported file');
@@ -181,7 +197,7 @@ async function main() {
     if (JSON.stringify(await rows.evaluateAll(nodes => nodes.map(node => node.querySelector('[data-field="item_id"]').value))) !== JSON.stringify(preservedRowIds)) throw new Error('Malformed CSV import replaced the existing manual rows');
     await page.locator('#csv-tools').evaluate(element => { element.open = true; });
     await page.locator('#csv-editor').fill(invalid);
-    await page.getByRole('button', { name: 'Pack cargo' }).click();
+    await page.locator('#pack-cargo').click();
     const alert = page.getByRole('alert');
     await alert.waitFor({ state: 'visible' });
     const validationText = await alert.innerText();
@@ -199,14 +215,16 @@ async function main() {
     await page.locator('#custom-payload').fill('24000');
     await page.locator('#custom-source-kind').selectOption('user_measurement');
     await page.locator('#custom-source-reference').fill('Measured on site');
-    await page.getByRole('button', { name: 'Pack cargo' }).click();
+    await page.locator('#pack-cargo').click();
     const customResult = JSON.parse(await page.locator('#packing-result').textContent());
     if (customResult.container.id !== 'custom_dry' || customResult.container.status !== 'unverified_measured' || customResult.container.dimensions_source.reference !== 'Measured on site') throw new Error('Custom dry profile provenance was not retained in the result');
-    await page.locator('#container-selector').selectOption('40std');
     const [customJsonDownload] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export packing JSON' }).click()]);
     const customJson = JSON.parse(await fs.readFile(await customJsonDownload.path(), 'utf8'));
-    if (customJson.container.id !== 'custom_dry' || customJson.container.dimensions_source.kind !== 'user_measurement' || customJson.container.dimensions_source.reference !== 'Measured on site') throw new Error('Custom profile export changed after the visible profile selector was edited');
+    if (customJson.container.id !== 'custom_dry' || customJson.container.dimensions_source.kind !== 'user_measurement' || customJson.container.dimensions_source.reference !== 'Measured on site') throw new Error('Custom profile export does not match submitted measurements');
+    await page.locator('#container-selector').selectOption('40std');
+    await assertStale('Equipment edit');
     await page.locator('#container-selector').selectOption('custom_dry');
+    await assertStale('Equipment reverted without repack');
     await page.locator('summary').filter({ hasText: 'Browse other equipment families' }).click();
     const customCatalogueScreenshot = path.resolve(screenshotPath).replace(/-desktop(?=\.[^.]+$)/, '-custom-catalogue');
     await page.screenshot({ path: customCatalogueScreenshot, fullPage: true });
@@ -227,7 +245,8 @@ async function main() {
       extendedTsvAndLegacyTsv: true,
       extendedCsvImportPreservedMetadata: true,
       dangerousGoodsManualHold: true,
-      shipmentAndContainerExportsImmutable: true,
+      submittedExportsRestoreAfterRepack: true,
+      draftCargoAndEquipmentHideOldPreviewAndDisableExports: true,
       missingWeightRejected: true,
       tableSvgIdsMatch: true,
       cargoFitBounds: fitBounds,

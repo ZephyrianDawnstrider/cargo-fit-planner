@@ -46,7 +46,7 @@ class LoadingPathTests(SimpleTestCase):
 
     def test_demo_form_and_exports_share_numbered_collision_free_steps(self):
         form = self.client.get('/multi/?demo=loading')
-        self.assertContains(form, 'Wide-crates demo loaded')
+        self.assertContains(form, '10 example crates and a limit of two containers are ready')
         html = form.content.decode()
         manifest = unescape(re.search(r'<textarea name="cargo_csv"[^>]*>(.*?)</textarea>', html, re.S)[1])
         data = dict(cargo_csv=manifest, max_containers='2', container_id='20std', packing_watch='on')

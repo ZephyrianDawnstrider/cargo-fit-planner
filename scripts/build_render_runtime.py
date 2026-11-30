@@ -39,6 +39,7 @@ ALLOWLIST = (
     "optimization/templates/optimization/multi.html",
     "optimization/templates/optimization/loading_playback.js",
     "optimization/templates/optimization/scene.js",
+    "optimization/templates/optimization/submitted_result.js",
     "optimization/templates/optimization/theme.css",
     "optimization/templates/optimization/allocation.js",
     "optimization/templates/optimization/allowances.js",
