@@ -12,7 +12,7 @@
 .preview-action{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--control-border);border-radius:6px;padding:8px 12px;background:var(--action);color:var(--action-text);font-weight:700}
 .preview-action:hover{background:var(--action-hover)}.demo-cargo{border:1px solid var(--border);border-radius:8px;padding:4px 12px;margin:12px 0}.demo-cargo summary{font-weight:700}
 </style></head><body><a href="#main-content" class="skip-link">Skip to main content</a><main id="main-content" tabindex="-1">
-<p><a href="{% url 'upload' %}">← Single-container interactive workspace</a></p>
+<p><a href="{% url 'upload' %}?restore=single" data-preserve-multi-draft>← Single-container interactive workspace</a></p>
 <h1>Plan multiple containers</h1><p class="muted">See how one cargo list fits across up to five containers of the same size.</p>
 <div class="notice">Planning preview only. This tool does not guarantee the fewest or cheapest containers. Special-handling cargo requires manual review. Loading paths check geometry, not real-world handling or transport safety.</div>
 <section class="panel"><h2>{% if loading_demo %}1. Try the loading demo{% else %}1. Add cargo and choose containers{% endif %}</h2>
@@ -20,13 +20,13 @@
 <div class="quick-start"><p><strong>First time?</strong> See how 10 example crates load, one at a time.</p><p><a class="preview-action" href="{% url 'multi-plan' %}?demo=loading">Try the loading demo</a></p></div>
 {% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="{% url 'multi-plan' %}">{% csrf_token %}
+<form id="multi-plan-form" method="post" action="{% url 'multi-plan' %}">{% csrf_token %}
 {% if loading_demo %}<div class="quick-start"><p>10 example crates and a limit of two containers are ready. Plan the demo, then open the preview to see the numbered loading order.</p><button type="submit" autofocus>Plan the demo</button></div>
 <details class="demo-cargo"{% if error %} open{% endif %}><summary>View or edit demo cargo and settings</summary>{% endif %}
 <div class="grid"><label>Container type (same for every load)<select name="container_id">{% for p in profiles %}<option value="{{ p.id }}" {% if snapshot.container_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="custom_dry" {% if snapshot.container_id == 'custom_dry' %}selected{% endif %}>Custom measured closed dry box · unverified</option></select></label>
 <label>Maximum containers (1–5)<input name="max_containers" type="number" min="1" max="5" step="1" required value="{{ snapshot.max_containers }}"></label></div>
-<p class="muted">Replace the example cargo with your own CSV using the <a href="{% url 'cargo-template' %}">cargo template</a>. Limits: 256 KiB, 100 rows and 100 individual items. Nothing is saved to an application database or sent to a tracking provider.</p>
-<label>Cargo CSV<textarea name="cargo_csv" rows="12" required spellcheck="false">{{ snapshot.cargo_csv }}</textarea></label>
+<p class="muted">Replace the example cargo with your own CSV using the <a href="{% url 'cargo-template' %}">cargo template</a>. Limits: 256 KiB, 100 rows and 100 individual items. Cargo drafts stay in this browser tab when you switch planners. They are not saved to an application database or sent to a tracking provider.</p>
+<p class="muted" id="planner-draft-feedback" role="status"></p><label>Cargo CSV<textarea name="cargo_csv" id="multi-copy-csv" rows="12" required spellcheck="false">{{ snapshot.cargo_csv }}</textarea></label>
 <details><summary>Measured custom profile and optional allowances</summary><p>Leave both blank for published geometry without additional allowances. Customer allocations and manual placement snapshots are not supported in this mode. Positive allowances retain the existing floor-only rules. Unknown measurements must not be invented.</p>
 <label>Custom profile JSON (only when Custom measured closed dry box is selected)<textarea name="custom_profile_json" rows="4" maxlength="2048" spellcheck="false">{{ snapshot.custom_profile_json }}</textarea></label>
 <p class="muted">Schema: name; inside_mm with length/width/height; door_mm with width/height; max_payload_kg; dimensions_source with kind (user_measurement, equipment_plate, or carrier_document) and reference. Use whole millimetres and gross payload kilograms. All fields are required for a custom profile.</p>
@@ -37,10 +37,17 @@
 <div class="grid">{% for field in quote_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div></details>
 <p><label><input style="width:auto" type="checkbox" name="packing_watch" value="on" {% if snapshot.packing_watch == 'on' %}checked{% endif %}> Try packing more units</label> <span class="muted">Runs one bounded comparison when you submit. It may use more containers, up to your limit.</span></p>
 <button type="submit">{% if loading_demo %}Plan with these settings{% else %}Plan containers{% endif %}</button>{% if loading_demo %}</details>{% endif %}</form></section>
-{% if result %}<section class="panel"><h2 id="submitted-plan" class="plan-result" tabindex="-1" autofocus>2. Packing results</h2>
+{% if result %}
+<section class="panel" id="multi-draft-notice" aria-labelledby="multi-draft-title" hidden>
+  <h2 id="multi-draft-title">2. Packing results need an update</h2>
+  <p id="multi-draft-status" role="status"></p>
+  <button type="submit" form="multi-plan-form">Repack updated cargo</button>
+</section>
+<div id="multi-submitted-result">
+<section class="panel"><h2 id="submitted-plan" class="plan-result" tabindex="-1" autofocus>2. Packing results</h2>
 <div class="metrics"><div><strong>{{ result.loads|length }}</strong>containers used</div><div><strong>{{ result.totals.placed_count }}</strong>units placed</div><div><strong>{{ result.totals.unplaced_count }}</strong>units remaining</div><div><strong>{{ result.totals.manual_review_hold_count }}</strong>special-handling holds</div></div>
 {% if result.loads.0.loading_preview.status == 'checked' %}<p><a class="preview-action" href="#loading-order-1">Open loading preview</a></p>{% elif result.loads %}<p><a href="#loading-order-1">Review the first container’s loading order</a></p>{% endif %}
-<p class="muted">Results use the submitted cargo list and settings. Plan again to apply edits. Container numbers are labels, not equipment IDs or bookings.</p>
+<p class="muted">Results and exports use the submitted cargo list and settings. Editing an input hides this plan until you repack. Container numbers are labels, not equipment IDs or bookings.</p>
 {% if result.watcher %}<div class="notice"><strong>Packing watcher · {{ result.watcher.added_units }} additional unit{{ result.watcher.added_units|pluralize }} placed</strong><p>{{ result.watcher.message }}</p><p>Original: {{ result.watcher.baseline_placed }} units in {{ result.watcher.baseline_containers }} containers. {% if result.watcher.trial_containers != None %}Trial: {{ result.watcher.trial_placed }} units in {{ result.watcher.trial_containers }} containers. {% endif %}Selected plan: {{ result.watcher.selected_containers }} containers.</p>{% if result.watcher.trial_checks != None %}<p>Trial placement checks: {{ result.watcher.trial_checks }} / {{ result.watcher.trial_budget }}.</p>{% endif %}</div>{% endif %}
 <p>{{ result.planning.notice }}</p><p class="muted">Stop reason: {{ result.planning.stop_reason }}. Candidate checks: {{ result.planning.candidate_checks_used }} / {{ result.planning.candidate_budget }} for the whole plan.</p>
 <div class="notice"><strong>Floor concentrated loads: UNVERIFIED · Forklift axle loads: UNVERIFIED</strong><p>{{ result.unverified_checks.notice }}</p><p>{{ result.special_handling_review.notice }}</p></div>
@@ -74,6 +81,10 @@
 {% endwith %}
 <p>Coordinates are relative to this container. This is not a batch 3D editor.</p>
 <div class="scroll" tabindex="0" aria-label="Container {{ load.load_number }} item coordinates"><table><thead><tr><th>Load step</th><th>Unit ID</th><th>Source ID</th><th>Name</th><th>X, Y, Z mm</th><th>DX, DY, DZ mm</th><th>Gross kg</th><th>Mass above kg</th></tr></thead><tbody>{% for p in load.placed %}<tr><td>{{ p.loading_order|default_if_none:'—' }}</td><td>{{ p.item_id }}</td><td>{{ p.source_item_id }}</td><td>{{ p.name }}</td><td>{{ p.x }}, {{ p.y }}, {{ p.z }}</td><td>{{ p.dx }}, {{ p.dy }}, {{ p.dz }}</td><td>{{ p.weight_kg }}</td><td>{{ p.supported_cargo_kg|default:0 }}</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}
-<section class="panel"><h2>Remaining cargo and review holds</h2>{% if result.unplaced %}<div class="scroll" tabindex="0" aria-label="Remaining cargo"><table><thead><tr><th>Unit ID</th><th>Name</th><th>Reason</th><th>Gross kg</th><th>Special handling</th></tr></thead><tbody>{% for p in result.unplaced %}<tr><td>{{ p.item_id }}</td><td>{{ p.name }}</td><td>{{ p.reason }}</td><td>{{ p.weight_kg }}</td><td>{% if p.is_dg %}DG hold; declaration {{ p.dg_declaration_reference|default:'unknown' }}. {% endif %}{% if p.requires_temperature_control %}Temperature-control hold: {{ p.temperature_min_c|default_if_none:'unknown' }} to {{ p.temperature_max_c|default_if_none:'unknown' }} °C, source {{ p.handling_source|default:'unknown' }}.{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>No units remain. This still does not constitute transport approval.</p>{% endif %}<p class="muted">No placement found is a heuristic result, not proof that another loading arrangement cannot fit. Full handling declarations and source references are retained in exports.</p></section>{% endif %}
+<section class="panel"><h2>Remaining cargo and review holds</h2>{% if result.unplaced %}<div class="scroll" tabindex="0" aria-label="Remaining cargo"><table><thead><tr><th>Unit ID</th><th>Name</th><th>Reason</th><th>Gross kg</th><th>Special handling</th></tr></thead><tbody>{% for p in result.unplaced %}<tr><td>{{ p.item_id }}</td><td>{{ p.name }}</td><td>{{ p.reason }}</td><td>{{ p.weight_kg }}</td><td>{% if p.is_dg %}DG hold; declaration {{ p.dg_declaration_reference|default:'unknown' }}. {% endif %}{% if p.requires_temperature_control %}Temperature-control hold: {{ p.temperature_min_c|default_if_none:'unknown' }} to {{ p.temperature_max_c|default_if_none:'unknown' }} °C, source {{ p.handling_source|default:'unknown' }}.{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>No units remain. This still does not constitute transport approval.</p>{% endif %}<p class="muted">No placement found is a heuristic result, not proof that another loading arrangement cannot fit. Full handling declarations and source references are retained in exports.</p></section>
+</div>
+{% endif %}
 {% if result.loads %}<script>{% include "optimization/loading_playback.js" %}</script>{% endif %}
+{% if result %}<script>{% include "optimization/multi_submitted_result.js" %}</script>{% endif %}
+<script>{% include "optimization/planner_draft.js" %}</script>
 </main></body></html>

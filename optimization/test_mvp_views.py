@@ -171,6 +171,13 @@ class CargoMvpViewTests(SimpleTestCase):
                          ("drum_roll", True, "UN1263", "3", "II"))
         self.assertContains(response, "MANUAL COMPLIANCE HOLD")
         self.assertContains(response, "not an IMDG classification check")
+        self.assertContains(response, 'href="#remaining-cargo-heading" data-result-jump>Review held and unplaced cargo</a>')
+        self.assertContains(response, 'id="remaining-cargo-heading" tabindex="-1"')
+        placed_id = result["placed"][0]["item_id"]
+        self.assertContains(response, f'data-edit-placement="{placed_id}" aria-label="Edit placement for {placed_id}"')
+        body = response.content.decode("utf-8")
+        self.assertLess(body.index('id="remaining-cargo-heading"'), body.index('id="placed-items-heading"'))
+        self.assertLess(body.index('id="placed-items-heading"'), body.index('id="weather-title"'))
         export = self.client.post(reverse("export-csv"), {"cargo_csv": source})
         rows = list(csv.DictReader(io.StringIO(export.content.decode("utf-8"))))
         dg_row = next(row for row in rows if row["source_item_id"] == "DG")

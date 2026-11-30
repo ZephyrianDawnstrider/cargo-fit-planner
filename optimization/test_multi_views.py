@@ -52,6 +52,24 @@ class MultiViewsTests(SimpleTestCase):
         self.assertContains(failed, 'name="cargo_csv"', status_code=400)
         self.assertNotContains(failed, 'class="demo-cargo"', status_code=400)
 
+    def test_export_and_preview_are_in_the_submitted_snapshot_not_a_failed_repack(self):
+        data = self.data()
+        result = self.client.post(reverse('multi-plan'), data)
+        page = result.content.decode()
+        self.assertContains(result, 'id="multi-plan-form"')
+        self.assertContains(result, 'id="multi-draft-status" role="status"')
+        self.assertContains(result, 'form="multi-plan-form">Repack updated cargo')
+        self.assertLess(page.index('id="multi-submitted-result"'), page.index('Export full plan JSON'))
+        self.assertLess(page.index('id="multi-submitted-result"'), page.index('Numbered loading order'))
+        self.assertLess(page.index('id="multi-submitted-result"'), page.index('Remaining cargo and review holds'))
+        invalid = self.client.post(reverse('multi-plan'), {**data, 'cargo_csv': ''})
+        self.assertNotContains(invalid, 'id="multi-submitted-result"', status_code=400)
+        self.assertNotContains(invalid, 'Export full plan JSON', status_code=400)
+        repacked = self.client.post(reverse('multi-plan'), {**data, 'max_containers': '3'})
+        self.assertContains(repacked, 'Container 3')
+        self.assertContains(repacked, 'Export full plan JSON')
+        self.assertContains(repacked, '3</strong>units placed')
+
     def test_authoritative_json_csv_conservation(self):
         data=self.data();r=self.client.post('/multi/export/json/',data)
         self.assertEqual(r.status_code,200,r.content)
