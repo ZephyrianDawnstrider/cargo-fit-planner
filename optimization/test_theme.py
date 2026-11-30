@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from urllib.parse import urljoin
 
 from django.test import SimpleTestCase
 
@@ -50,3 +51,12 @@ class ThemeTests(SimpleTestCase):
         self.assertContains(self.client.get('/multi/?demo=loading'), '<button type="submit" autofocus>Plan the demo</button>')
         self.assertContains(self.client.post('/multi/', {'cargo_csv': DEMO_CSV}),
                             'id="submitted-plan" class="plan-result" tabindex="-1" autofocus')
+
+    def test_skip_link_does_not_carry_fragment_into_packing_submission(self):
+        home = self.client.get('/').content.decode()
+        form = re.search(r'<form[^>]+id="cargo-form"[^>]+action="([^"]+)"', home)
+        self.assertIsNotNone(form, 'Use an explicit action so Chrome drops the current skip-link fragment.')
+        action = urljoin('/#main-content', form.group(1))
+        self.assertEqual(action, '/')
+        self.assertContains(self.client.post(action, {'cargo_csv': DEMO_CSV}),
+                            'id="result-title" class="plan-result" tabindex="-1" autofocus')
