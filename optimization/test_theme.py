@@ -46,7 +46,8 @@ class ThemeTests(SimpleTestCase):
         home = self.client.get('/')
         self.assertContains(home, 'id="load-demo"', count=1)
         self.assertContains(home, 'id="pack-cargo"')
-        self.assertContains(home, 'id="sample-feedback" role="status"')
+        self.assertContains(home, 'target="_blank" rel="noopener noreferrer">Load sample cargo (new tab)</a>')
+        self.assertContains(self.client.get('/?sample=rows'), 'id="sample-workspace"')
         self.assertContains(self.client.post('/', {'cargo_csv': DEMO_CSV}), 'id="result-title" class="plan-result" tabindex="-1" autofocus')
         self.assertContains(self.client.get('/multi/?demo=loading'), '<button type="submit" autofocus>Plan the demo</button>')
         self.assertContains(self.client.post('/multi/', {'cargo_csv': DEMO_CSV}),

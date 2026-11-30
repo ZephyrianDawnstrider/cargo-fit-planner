@@ -100,6 +100,22 @@ class MultiViewsTests(SimpleTestCase):
             self.assertIn('Freight is not an item charge',row['pricing_notice'])
             self.assertTrue(json.loads(row['equipment_json']))
 
+    def test_observed_stack_rating_blocker_renders_and_exports_without_changing_reason(self):
+        data = {**self.data(), 'max_containers': '1', 'cargo_csv': (
+            'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation,max_supported_load_kg,stacking_rating_source\n'
+            'BASE,Base,5896,2350,400,9,1,true,fixed,9.999,Fixture\n'
+            'MID,Middle,5896,2350,300,6,1,true,fixed,8,Fixture\n'
+            'TOP,Top,5896,2350,200,4,1,false,fixed,,\n'
+        )}
+        response = self.client.post('/multi/', data)
+        self.assertContains(response, 'exceeded the declared cumulative top-load rating of BASE-001')
+        response = self.client.post('/multi/export/json/', data)
+        self.assertEqual(response.status_code, 200)
+        unit = response.json()['unplaced'][0]
+        self.assertEqual(unit['item_id'], 'TOP-001')
+        self.assertEqual(unit['reason'], 'no_feasible_space_found_by_heuristic')
+        self.assertEqual(unit['observed_support_blocker']['support_item_id'], 'BASE-001')
+
     def test_csv_appends_planning_provenance_when_watcher_is_off_or_completes(self):
         expected_fields = ['planning_stop_reason', 'planning_selected_method', 'watcher_status',
                            'watcher_baseline_placed', 'watcher_baseline_containers',

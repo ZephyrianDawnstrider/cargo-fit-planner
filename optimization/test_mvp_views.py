@@ -29,13 +29,64 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertContains(response, "Floor only")
         self.assertContains(response, 'id="cargo-editor"')
         self.assertContains(response, 'id="csv-editor"')
-        self.assertContains(response, 'id="demo-csv"')
+        self.assertContains(response, 'id="load-demo-csv"')
         self.assertContains(response, "Optional vessel and marine conditions")
         self.assertContains(response, "AIS status: unconfigured")
         self.assertNotContains(response, 'id="vessel-search-form"')
         self.assertContains(response, 'id="ship-directory-form"')
         self.assertContains(response, 'id="external-vessel-form"')
         self.assertContains(response, "Preview appears after packing")
+
+    def test_samples_use_isolated_noopener_workspaces(self):
+        url = reverse("upload")
+        normal = self.client.get(url)
+        for mode, link_id in [("rows", "load-demo"), ("csv", "load-demo-csv")]:
+            sample_url = f"{url}?sample={mode}"
+            self.assertContains(normal, f'id="{link_id}" href="{sample_url}" target="_blank" rel="noopener noreferrer"')
+            sample = self.client.get(sample_url)
+            self.assertEqual(sample.context["cargo_csv"], DEMO_CSV)
+            self.assertContains(sample, 'id="sample-workspace"')
+            self.assertContains(sample, f'action="{sample_url}"')
+            self.assertNotContains(sample, "cargo-fit-single-draft-v1")
+            self.assertEqual(sample.context["sample_seed_csv"], mode == "csv")
+            packed = self.client.post(sample_url, {"cargo_csv": DEMO_CSV})
+            self.assertContains(packed, 'id="submitted-result"')
+            self.assertEqual(packed.context["cargo_csv"], DEMO_CSV)
+        self.assertIsNone(normal.context.get("cargo_csv"))
+        self.assertIsNone(self.client.get(f"{url}?sample=unknown").context.get("cargo_csv"))
+
+    def test_sample_query_never_replaces_posted_cargo_or_seeds_on_validation_errors(self):
+        url = reverse("upload")
+        sample_url = f"{url}?sample=rows"
+        header = DEMO_CSV.splitlines()[0]
+        valid = f"{header}\nMY-BOX,My cargo,300,250,200,10,1,false,fixed\n"
+        invalid = valid.replace("300,250", "0,250")
+        for endpoint in [url, sample_url]:
+            result = self.client.post(endpoint, {"cargo_csv": valid})
+            self.assertContains(result, 'id="submitted-result"')
+            self.assertEqual(result.context["cargo_csv"], valid)
+            rejected = self.client.post(endpoint, {"cargo_csv": invalid})
+            self.assertContains(rejected, 'id="packing-errors"')
+            self.assertNotContains(rejected, 'id="submitted-result"')
+            self.assertEqual(rejected.context["cargo_csv"], invalid)
+            self.assertFalse(rejected.context.get("sample_seed_csv", False))
+
+    def test_observed_support_blocker_is_shown_as_escaped_secondary_text(self):
+        csv = DEMO_CSV.splitlines()[0] + "\nNO,Too wide,300,3000,200,10,1,false,fixed\n"
+        original_pack = mvp_views._pack_source
+
+        def pack_with_observation(*args, **kwargs):
+            result = original_pack(*args, **kwargs)
+            result["unplaced"][0]["observed_support_blocker"] = {
+                "message": "A tested position exceeded the rating of <sample>. Other layouts may work."
+            }
+            return result
+
+        with patch.object(mvp_views, "_pack_source", side_effect=pack_with_observation):
+            response = self.client.post(reverse("upload"), {"cargo_csv": csv})
+        self.assertContains(response, "No permitted orientation passed the selected geometric limits.", count=2)
+        self.assertContains(response, "A tested position exceeded the rating of &lt;sample&gt;. Other layouts may work.", count=2)
+        self.assertNotContains(response, "<sample>")
 
     def test_basic_cargo_and_pack_controls_precede_optional_sections(self):
         html = self.client.get(reverse("upload")).content.decode()

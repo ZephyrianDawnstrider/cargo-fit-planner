@@ -46,6 +46,39 @@ class RatedStackingTests(unittest.TestCase):
         self.assertEqual(result['unplaced'][0]['item_id'],'top')
         self.assertEqual(result['placed'][0]['supported_cargo_kg'],10)
 
+    def test_engine_reports_observed_ancestor_blocker_one_gram_below_boundary(self):
+        for rating in (10.000, 9.999):
+            with self.subTest(rating=rating):
+                result = pack_items([
+                    rated('base', rating, length=5896, width=2350, height=400),
+                    rated('middle', 8, length=5896, width=2350, height=300, weight=6),
+                    item('top', length=5896, width=2350, height=200, weight=4),
+                ])
+                if rating == 10.000:
+                    self.assertEqual(result['unplaced'], [])
+                    self.assertEqual(result['placed'][0]['supported_cargo_kg'], 10)
+                    self.assertTrue(all('observed_support_blocker' not in p for p in result['placed']))
+                else:
+                    self.assertEqual(len(result['unplaced']), 1)
+                    rejected = result['unplaced'][0]
+                    self.assertEqual(rejected['item_id'], 'top')
+                    self.assertEqual(rejected['reason'], 'no_feasible_space_found_by_heuristic')
+                    blocker = rejected['observed_support_blocker']
+                    self.assertEqual(blocker['code'], 'support_load_limit')
+                    self.assertEqual(blocker['support_item_id'], 'base')
+                    self.assertIn('does not rule out other layouts', blocker['message'])
+
+    def test_engine_does_not_report_blocker_for_an_eventually_placed_unit(self):
+        result = pack_items([
+            rated('base', 9, length=3000, width=2350, height=400),
+            rated('middle', 100, length=2896, width=2350, height=300),
+            item('top', length=1000, width=2350, height=200),
+        ])
+        self.assertEqual(result['unplaced'], [])
+        top = next(p for p in result['placed'] if p['item_id'] == 'top')
+        self.assertEqual((top['x'], top['z']), (3000, 300))
+        self.assertTrue(all('observed_support_blocker' not in p for p in result['placed']))
+
     def test_manual_cumulative_violation(self):
         source=[rated('base',19,length=1000,width=1000),rated('middle'),item('top')]
         result=pack_items(source)

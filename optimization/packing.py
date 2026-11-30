@@ -597,7 +597,9 @@ def _annotate_supported_loads(placed):
 
 
 def _candidate(item: dict[str, Any], placed: list[dict[str, Any]], budget: list[int],
-               container: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+               container: dict[str, Any], *,
+               observed_support_blocker: dict[str, str] | None = None
+               ) -> tuple[dict[str, Any] | None, str | None]:
     local_limit_hit = False
     inner = container["inside_mm"]
     door = container["door_mm"]
@@ -645,8 +647,17 @@ def _candidate(item: dict[str, Any], placed: list[dict[str, Any]], budget: list[
                 position = {"x": x, "y": y, "z": z, "dx": dx, "dy": dy, "dz": dz}
                 if any(_overlap(position, p) for p in placed):
                     continue
-                if support is not None and _stacking_violation(placed + [{**item, **position}]):
-                    continue
+                if support is not None:
+                    violation = _stacking_violation(placed + [{**item, **position}])
+                    if violation:
+                        code, _, item_ids = violation
+                        if code == "support_load_limit" and observed_support_blocker is not None and not observed_support_blocker:
+                            support_item_id = item_ids[0]
+                            observed_support_blocker.update(
+                                code=code, support_item_id=support_item_id,
+                                message=f"A tested stacked position exceeded the declared cumulative top-load rating of {support_item_id}. This does not rule out other layouts.",
+                            )
+                        continue
                 return {**position, "orientation": direction}, None
             else:
                 continue
@@ -751,15 +762,18 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
         if search_exhausted:
             unplaced.append({**item, "reason": "search_budget_exhausted"})
             continue
-        position, limit_reason = _candidate(item, placed, candidate_budget, container)
+        support_blocker: dict[str, str] = {}
+        position, limit_reason = _candidate(item, placed, candidate_budget, container,
+                                            observed_support_blocker=support_blocker)
+        rejected = {**item, **({"observed_support_blocker": support_blocker} if support_blocker else {})}
         if limit_reason == "search_budget_exhausted":
             search_exhausted = True
-            unplaced.append({**item, "reason": "search_budget_exhausted"})
+            unplaced.append({**rejected, "reason": "search_budget_exhausted"})
             continue
         if position is None:
             reason = limit_reason or ("floor_only_no_floor_space" if item["floor_only"]
                                       else "no_feasible_space_found_by_heuristic")
-            unplaced.append({**item, "reason": reason})
+            unplaced.append({**rejected, "reason": reason})
             continue
         placed.append({**item, **position, "rotation_deg": 90 if position["orientation"] == "yaw" else 0})
         payload_grams += item_grams

@@ -67,7 +67,23 @@ async function main() {
     await page.getByRole('button', { name: 'Get forecast' }).click();
     await page.locator('#weather-result').waitFor({ state:'visible' });
     if (await page.locator('#weather-height').innerText() !== 'Unknown' || !(await page.locator('#weather-feedback').innerText()).includes('Mocked browser fixture')) throw new Error('Weather UI did not preserve unknown values or fixture notice');
-    await page.getByRole('button', { name: 'Load sample cargo' }).click();
+    const originalId = page.locator('#cargo-rows tr').first().locator('[data-field="item_id"]');
+    await originalId.fill('UNSUBMITTED-DRAFT');
+    const [sampleTab] = await Promise.all([
+      context.waitForEvent('page'),
+      page.getByRole('link', { name: 'Load sample cargo (new tab)' }).click()
+    ]);
+    await sampleTab.waitForLoadState('domcontentloaded');
+    if (await sampleTab.evaluate(() => window.opener !== null)) throw new Error('Sample workspace inherited an opener');
+    if (await sampleTab.locator('#cargo-rows tr').first().locator('[data-field="item_id"]').inputValue() !== 'BOX') throw new Error('Sample was not seeded');
+    await sampleTab.reload();
+    const samplePost = sampleTab.waitForRequest(request => request.method() === 'POST');
+    await sampleTab.locator('#pack-cargo').click();
+    if ((await samplePost).postData().includes('UNSUBMITTED-DRAFT')) throw new Error('Original draft leaked into the sample POST');
+    await sampleTab.locator('#packing-result').waitFor({state:'attached'});
+    if (await originalId.inputValue() !== 'UNSUBMITTED-DRAFT') throw new Error('Original draft changed after packing the sample');
+    await sampleTab.close();
+    await page.goto(new URL('?sample=rows', baseUrl).href);
     const rows = page.locator('#cargo-rows tr');
     if (await rows.count() !== 2 || await rows.nth(0).locator('[data-field="item_id"]').inputValue() !== 'BOX') throw new Error('Sample did not load into editable rows');
 
@@ -83,7 +99,7 @@ async function main() {
     await page.locator('#custom-source-reference').fill('Plate A-19');
     await page.locator('#dimension-unit').selectOption('m');
     if (await page.locator('#custom-inside-length').inputValue() !== '5' || await rows.nth(0).locator('[data-field="length_mm"]').inputValue() !== '0.6') throw new Error('Custom dimensions did not follow the shared unit conversion');
-    await page.getByRole('button', { name: 'Load sample cargo' }).click();
+    await page.locator('#dimension-unit').selectOption('mm');
     if (await page.locator('#dimension-unit').inputValue() !== 'mm' || await page.locator('#custom-inside-length').inputValue() !== '5000') throw new Error('Loading sample cargo changed the custom profile dimensions');
     await page.locator('#container-selector').selectOption('40hc');
 
@@ -304,7 +320,7 @@ async function main() {
     if (!validationText.includes('Row 2 · length_mm') || !validationText.includes('Row 3 · width_mm')) throw new Error(`CSV row errors missing: ${validationText}`);
     if (await page.locator('#packing-result').count() || await page.locator('.export-form').count()) throw new Error('Invalid CSV left stale result or export visible');
     if (await page.locator('#csv-editor').inputValue() !== invalid) throw new Error('Invalid CSV was not preserved');
-    await page.getByRole('button', { name: 'Load sample cargo' }).click();
+    await page.goto(new URL('?sample=rows', baseUrl).href);
     await page.locator('#container-selector').selectOption('custom_dry');
     await page.locator('#custom-name').fill('Measured private box');
     await page.locator('#custom-inside-length').fill('5000');

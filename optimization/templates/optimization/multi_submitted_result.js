@@ -63,6 +63,7 @@
   } catch (_) { return; }
   let dirty = false;
   let switchingSize = false;
+  let comparing = false;
   function onEdit(event) {
     if (!event.target.matches('textarea[name], select[name], input[name]:not([type=hidden])')) return;
     dirty = true;
@@ -80,8 +81,10 @@
     }).catch(() => {});
   }
   button.addEventListener('click', async () => {
-    if (dirty || !target.value || size.value !== initialSize || workload() !== initialWorkload || !form.reportValidity()) return;
-    button.disabled = true;
+    if (comparing || dirty || !target.value || size.value !== initialSize || workload() !== initialWorkload || !form.reportValidity()) return;
+    // Keep keyboard focus during async preparation, including if it fails.
+    comparing = true;
+    button.setAttribute('aria-disabled', 'true');
     status.textContent = 'Preparing comparison…';
     const nextSize = target.value;
     try {
@@ -101,7 +104,8 @@
     } catch (_) {
       status.textContent = 'This tab could not keep the previous summary. You can still choose a size and repack normally.';
     } finally {
-      button.disabled = false;
+      comparing = false;
+      button.removeAttribute('aria-disabled');
     }
   });
 })();

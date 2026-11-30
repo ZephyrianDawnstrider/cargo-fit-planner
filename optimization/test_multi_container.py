@@ -67,12 +67,12 @@ class MultiContainerTests(unittest.TestCase):
 
     def test_shared_budget_not_reset_across_loads(self):
         seen=[]
-        def spend(item,placed,budget,container):
+        def spend(item,placed,budget,container,*,observed_support_blocker=None):
             seen.append(id(budget))
-            if not budget[0]:return None,True
+            if not budget[0]:return None,"search_budget_exhausted"
             budget[0]-=1
-            if placed:return None,False
-            return {'x':0,'y':0,'z':0,'dx':900,'dy':900,'dz':900,'orientation':'fixed'},False
+            if placed:return None,None
+            return {'x':0,'y':0,'z':0,'dx':900,'dy':900,'dz':900,'orientation':'fixed'},None
         with patch.object(multi_container,'MAX_CANDIDATE_CHECKS_PER_PACK',3),patch('optimization.packing._candidate',side_effect=spend):
             result=self.pack([box('a'),box('b')],max_containers=5)
         self.assertEqual(len(set(seen)),1)

@@ -73,7 +73,14 @@ function comparison(storage = new Map(), equipment = '20std', cargo = 'fixture m
   const edits = {};
   const fresh = {hidden: false, querySelectorAll: () => []};
   const baseline = {hidden: true}, compare = {hidden: true}, summary = {}, status = {};
-  const button = {addEventListener: (_, cb) => button.run = cb};
+  const attributes = new Map();
+  const button = {
+    disabled: false,
+    addEventListener: (_, cb) => button.run = cb,
+    setAttribute: (name, value) => attributes.set(name, value),
+    getAttribute: name => attributes.get(name),
+    removeAttribute: name => attributes.delete(name),
+  };
   const target = {value: '40hc'};
   let submission;
   const edit = () => edits.change.forEach(cb => cb({target: {matches: () => true}}));
@@ -102,7 +109,7 @@ function comparison(storage = new Map(), equipment = '20std', cargo = 'fixture m
       'multi-size-metrics': {dataset: {equipment, used: '2', placed: '5', remaining: '1', weight: '71.5', volume: '0.811'}},
     })[id]},
   });
-  return {baseline, compare, summary, fresh, edit, run: () => button.run(), submission: () => submission};
+  return {baseline, compare, summary, status, button, fresh, edit, run: () => button.run(), submission: () => submission};
 }
 
 test('explicit compare keeps only a read-only baseline of the unchanged submitted workload', async () => {
@@ -132,4 +139,25 @@ test('different cargo, different settings or a different target never display th
     assert.equal(current.baseline.hidden, true);
     assert.equal(storage.size, 0);
   }
+});
+
+
+test('failed comparison stays keyboard-focusable and blocks repeated activation while pending', async () => {
+  const storage = new Map();
+  let saves = 0;
+  storage.set = () => { saves++; throw new Error('Storage quota exceeded'); };
+  const view = comparison(storage);
+  const operation = view.run();
+  assert.equal(view.button.disabled, false);
+  assert.equal(view.button.getAttribute('aria-disabled'), 'true');
+  await view.run();
+  await operation;
+  assert.equal(saves, 1);
+  assert.equal(view.submission(), undefined);
+  assert.equal(view.fresh.hidden, false);
+  assert.equal(view.button.disabled, false);
+  assert.equal(view.button.getAttribute('aria-disabled'), undefined);
+  assert.match(view.status.textContent, /choose a size and repack normally/);
+  await view.run();
+  assert.equal(saves, 2);
 });
