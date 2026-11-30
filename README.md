@@ -1,14 +1,28 @@
 # Cargo Fit Planner
 
-This project includes a database-free deterministic cargo-planning workflow. Enter items in the editable row grid, paste tab-separated columns copied from Excel, or use the advanced CSV import/editor. Select one of three published dry-container examples or enter measurements and provenance for an explicitly unverified closed dry freight container. The heuristic expands quantities to stable item IDs and shows placements, remaining cargo, an isometric view, and CSV/JSON exports. Dangerous goods are withheld for manual review; a geometry result is not operational approval, and the supported profile examples are not a universal equipment catalogue or optimization claim.
+**Plan which cargo goes into each dry container and see what did not fit.** Start with a small synthetic shipment for the demo; no customer data is needed.
+
+[Open the planner](https://cargo-fit-planner.onrender.com/) · [Multiple containers](https://cargo-fit-planner.onrender.com/multi/) · [Packing benchmark](https://cargo-fit-planner.onrender.com/benchmark/)
+
+## Try it in a minute
+
+1. Open the planner, select **Load sample cargo**, then **Pack cargo**.
+2. Inspect the 3D layout and leftover list. Export CSV or JSON to inspect the placements.
+3. Open **Packing benchmark** for the comparison. On the multi-container planner, **Try packing more units** runs an optional, bounded second attempt.
+
+## What the benchmark shows
+
+On the synthetic wide-crate manifest, the second attempt packed **10 instead of 9 crates in the same two 20-ft containers**. Using that alternative packing order by default would have made one other fixture worse and tied on the third. The planner checks the trial and only keeps it when it places more units under the same container limit. This is a repeatable example, not a forecast of real-world savings.
+
+**Scope.** Cargo Fit checks the proposed layout: dimensions, doorway fit for each item, overlap, payload and declared stacking constraints. The multi-container view reports kg and m³ used and remaining. It does not check a loading sequence, forklift access, floor point loads, securing, or minimum shipping cost. Treat the export as a planning preview, not instructions for a loading crew.
 
 ## Reproduce the packing benchmark
 
 [Open the benchmark](https://cargo-fit-planner.onrender.com/benchmark/) from the planner's **See packing benchmark** link, or run `python -m optimization.benchmark` for dimensions, counts, search checks and a local single-sample packing time. Three deliberately contrasting synthetic fixtures compare volume-first and footprint-first order under the same two-container cap and per-method search budget. The existing validator rechecks each method's output. The examples demonstrate why the trial is not a global replacement: it wins one case, loses one, and ties one. Runtime is environment-dependent; candidate checks describe work rather than milliseconds. No user data, model/API, dispatch approval or global optimality claim.
 
-## Current released workflow — 2026-11-17
+## Additional workflows and release background
 
-Production through PR11 is commit `922dc96636ee08021224a76b40a62874cb23c733` on the existing Free service. It includes orbitable translucent-container geometry, validated manual moves, customer quotas/regions, measured allowances, declared rated stacking, explicit DG/temperature holds, and identity-only Wikidata name lookup with an external VesselFinder link. It does not provide live AIS positions or operational safety approval. PR11 was verified with 232 Python tests, two Node suites, and real multi-name browser checks. Older dated deployment and test counts below are historical, not current readiness claims.
+The November 17 production release through PR11 was commit `922dc96636ee08021224a76b40a62874cb23c733` on the existing Free service. It includes orbitable translucent-container geometry, validated manual moves, customer quotas/regions, measured allowances, declared rated stacking, explicit DG/temperature holds, and identity-only Wikidata name lookup with an external VesselFinder link. It does not provide live AIS positions or operational safety approval. PR11 was verified with 232 Python tests, two Node suites, and real multi-name browser checks. Older dated deployment and test counts below are historical, not current readiness claims.
 
 The main entry path is manual row editing with add/remove controls and an explicit Excel TSV paste panel. Select mm, cm, or m for dimension entry; values convert exactly to whole millimetres, and unsupported precision is reported instead of rounded. Weights remain in kilograms at 0.001 kg precision. Sample cargo loads directly into editable rows. The CSV template, file import, and advanced CSV editor remain available; CSV can be loaded into manual rows only after its structure and flags are safe to represent. Exports remain tied to the exact submitted manifest, so later edits require repacking. The default 3D camera fits the loaded cargo and labels its cropped-floor view; a control shows the complete container without changing placements or coordinates.
 
@@ -49,6 +63,9 @@ python manage.py test optimization.test_mvp_views optimization.test_packing opti
 This project remains stateless and has no application database or session history. The source was later released on the existing Render Free service; the latest release record and exact source SHA are listed below.
 
 The included browser smoke script exercises manual rows, exact unit conversion, Excel paste, CSV loading/validation, placement and remaining-item details, SVG/table ID parity, row-to-box selection, cargo-fit/full-container camera modes, immutable CSV/JSON exports, and a mocked forecast UI response (no upstream request). It checks the initial desktop first fold and 375 px layout for document-level horizontal overflow, then writes initial, packed desktop, and mobile screenshots. It needs a local Playwright package and Chrome; provide an absolute desktop screenshot path, for example `node scripts/browser-smoke.cjs C:\\temp\\cargo-fit-planner-desktop.png`.
+
+<details>
+<summary>Earlier releases, AIS/forecast work, and deployment notes</summary>
 
 ## Marine forecast and AIS status — 2026-10-04
 
@@ -123,5 +140,9 @@ The submitted name lookup is an interactive, user-waiting request. Per MediaWiki
 only that path omits the optional `maxlag` parameter. Background/noninteractive
 calls retain `maxlag=5`. This does not disable request budgets, cooldowns, HTTP
 429/503 handling, caching or the no-retry policy.
+
+</details>
+
+## Packing watcher details
 
 **Optional packing watcher:** On the successive-container planner, select **Try packing more units**. The original largest-volume-first plan remains the fallback. If retryable units remain, the watcher compares one largest-footprint-first trial, with at most 20,000 extra candidate checks. It keeps a trial only if it completes within that work budget, respects the same input equipment/container cap, accounts for every unit once, passes the app's independent layout validator and places strictly more units. Check the shown container counts and price estimate: more placed units can require more containers. Review-held cargo stays held. Positive clearance allowances use the original plan until a separate allowance-aware validator is available. This is not runtime SLA, transport approval or proof of optimality. CSV and JSON exports use the same submitted watcher selection and deterministic solver.
