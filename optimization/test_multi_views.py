@@ -34,6 +34,10 @@ class MultiViewsTests(SimpleTestCase):
                      'UNVERIFIED','Export full plan JSON','not a batch 3D editor','Do not sum repeated row estimates'):
             self.assertContains(r,text)
         self.assertIn('no-store',r['Cache-Control'])
+        for text in ('Containers found, not the minimum.', 'Compare another standard size',
+                     'Previous size · read-only comparison', 'data-used="2"', 'data-placed="2"',
+                     'data-remaining="1"', 'data-weight="20.0"'):
+            self.assertContains(r, text)
 
     def test_demo_reveals_preview_after_planning_without_hiding_normal_cargo(self):
         demo = self.client.get('/multi/?demo=loading')
@@ -41,7 +45,7 @@ class MultiViewsTests(SimpleTestCase):
         self.assertContains(demo, '<button type="submit" autofocus>Plan the demo</button>')
         preview = self.client.post('/multi/', demo.context['snapshot'])
         self.assertContains(preview, '10</strong>units placed')
-        self.assertContains(preview, '2</strong>containers used')
+        self.assertContains(preview, '2</strong>containers found')
         self.assertContains(preview, 'href="#loading-order-1">Open loading preview</a>')
         self.assertContains(preview, 'id="loading-order-1" tabindex="-1"')
         self.assertContains(preview, 'Floor concentrated loads: UNVERIFIED')

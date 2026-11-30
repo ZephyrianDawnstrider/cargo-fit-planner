@@ -37,6 +37,11 @@
 <div class="grid">{% for field in quote_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div></details>
 <p><label><input style="width:auto" type="checkbox" name="packing_watch" value="on" {% if snapshot.packing_watch == 'on' %}checked{% endif %}> Try packing more units</label> <span class="muted">Runs one bounded comparison when you submit. It may use more containers, up to your limit.</span></p>
 <button type="submit">{% if loading_demo %}Plan with these settings{% else %}Plan containers{% endif %}</button>{% if loading_demo %}</details>{% endif %}</form></section>
+<section class="panel" id="multi-size-baseline" aria-labelledby="multi-size-baseline-title" hidden>
+  <h2 id="multi-size-baseline-title">Previous size · read-only comparison</h2>
+  <p id="multi-size-baseline-summary" role="status"></p>
+  <p class="muted">Same submitted cargo and settings, different standard equipment. This summary has no loading preview or export.</p>
+</section>
 {% if result %}
 <section class="panel" id="multi-draft-notice" aria-labelledby="multi-draft-title" hidden>
   <h2 id="multi-draft-title">2. Packing results need an update</h2>
@@ -44,8 +49,22 @@
   <button type="submit" form="multi-plan-form">Repack updated cargo</button>
 </section>
 <div id="multi-submitted-result">
+{% if snapshot.container_id != 'custom_dry' %}
+<div id="multi-size-metrics" hidden data-equipment="{{ result.container.name }}" data-used="{{ result.loads|length }}" data-placed="{{ result.totals.placed_count }}" data-remaining="{{ result.totals.unplaced_count }}" data-weight="{{ result.totals.placed_weight_kg }}" data-volume="{{ result.totals.placed_volume_m3|floatformat:'3u' }}"></div>
+{% endif %}
 <section class="panel"><h2 id="submitted-plan" class="plan-result" tabindex="-1" autofocus>2. Packing results</h2>
-<div class="metrics"><div><strong>{{ result.loads|length }}</strong>containers used</div><div><strong>{{ result.totals.placed_count }}</strong>units placed</div><div><strong>{{ result.totals.unplaced_count }}</strong>units remaining</div><div><strong>{{ result.totals.manual_review_hold_count }}</strong>special-handling holds</div></div>
+<div class="metrics"><div><strong>{{ result.loads|length }}</strong>containers found</div><div><strong>{{ result.totals.placed_count }}</strong>units placed</div><div><strong>{{ result.totals.unplaced_count }}</strong>units remaining</div><div><strong>{{ result.totals.manual_review_hold_count }}</strong>special-handling holds</div></div>
+<p><strong>Containers found, not the minimum.</strong> This packing search does not prove that fewer containers cannot fit.</p>
+<p><strong>Current plan: {{ result.container.name }}</strong> · {{ result.totals.placed_weight_kg }} kg placed · {{ result.totals.placed_volume_m3|floatformat:3 }} m³ placed</p>
+{% if snapshot.container_id != 'custom_dry' %}
+<section id="multi-size-compare" aria-labelledby="multi-size-compare-title" hidden>
+  <h3 id="multi-size-compare-title">Compare another standard size</h3>
+  <p>Test a different size with the same cargo and settings. The previous size stays as a read-only summary.</p>
+  <label>Size to compare<select id="multi-size-target">{% for p in profiles %}{% if snapshot.container_id != p.id %}<option value="{{ p.id }}">{{ p.name }}</option>{% endif %}{% endfor %}</select></label>
+  <button type="button" id="multi-size-run">Compare size</button>
+  <p id="multi-size-status" role="status"></p>
+</section>
+{% endif %}
 {% if result.loads.0.loading_preview.status == 'checked' %}<p><a class="preview-action" href="#loading-order-1">Open loading preview</a></p>{% elif result.loads %}<p><a href="#loading-order-1">Review the first container’s loading order</a></p>{% endif %}
 <p class="muted">Results and exports use the submitted cargo list and settings. Editing an input hides this plan until you repack. Container numbers are labels, not equipment IDs or bookings.</p>
 {% if result.watcher %}<div class="notice"><strong>Packing watcher · {{ result.watcher.added_units }} additional unit{{ result.watcher.added_units|pluralize }} placed</strong><p>{{ result.watcher.message }}</p><p>Original: {{ result.watcher.baseline_placed }} units in {{ result.watcher.baseline_containers }} containers. {% if result.watcher.trial_containers != None %}Trial: {{ result.watcher.trial_placed }} units in {{ result.watcher.trial_containers }} containers. {% endif %}Selected plan: {{ result.watcher.selected_containers }} containers.</p>{% if result.watcher.trial_checks != None %}<p>Trial placement checks: {{ result.watcher.trial_checks }} / {{ result.watcher.trial_budget }}.</p>{% endif %}</div>{% endif %}

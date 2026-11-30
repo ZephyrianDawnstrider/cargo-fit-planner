@@ -1,0 +1,55 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
+const {runInNewContext} = require('node:vm');
+const test = require('node:test');
+
+const template = readFileSync(path.join(__dirname, '../optimization/templates/optimization/mvp.html'), 'utf8');
+const core = template.slice(template.indexOf('  const columns='), template.indexOf('  function parseCsv('));
+const parser = template.slice(template.indexOf('  function parsePastedCargo('), template.indexOf("  document.getElementById('apply-paste')"));
+const parse = runInNewContext(core + parser + '\nparsePastedCargo;');
+const header = 'item_id\tname\tlength_mm\twidth_mm\theight_mm\tweight_kg\tquantity\tstackable\torientation';
+const mmRow = 'BOX\tCarton\t601\t400\t350\t18\t1\tfalse\tfixed';
+
+test('canonical mm header converts exactly into mm, cm or m editor entries', () => {
+  for (const [unit, expected] of [['mm','601'],['cm','60.1'],['m','0.601']]) {
+    const p = parse('\uFEFF' + header + '\r\n' + mmRow, unit, 1);
+    assert.equal(p.sourceUnit, 'mm');
+    assert.equal(p.parsed[0].length_mm, expected);
+    assert.equal(p.parsed[0].weight_kg, '18');
+    assert.equal(p.parsed[0].stackable, 'false');
+    assert.equal(p.parsed[0].orientation, 'fixed');
+  }
+});
+
+test('without a header, cm and m rows use the selected editor unit', () => {
+  const cm = parse(mmRow.replace('601\t400\t350','60.1\t40\t35'), 'cm', 1);
+  const m = parse(mmRow.replace('601\t400\t350','0.601\t0.4\t0.35'), 'm', 1);
+  assert.deepEqual([cm.sourceUnit, cm.parsed[0].length_mm], ['cm','60.1']);
+  assert.deepEqual([m.sourceUnit, m.parsed[0].length_mm], ['m','0.601']);
+});
+
+test('explicit header allows reordered exact labels but rejects duplicates and ambiguous units', () => {
+  const reordered = header.replace('length_mm\twidth_mm','width_mm\tlength_mm');
+  assert.equal(parse(reordered+'\n'+mmRow, 'cm', 0).parsed[0].length_mm,'40');
+  for (const bad of [header.replace('width_mm','length_mm'), header.replace('width_mm','width_cm'), header.replace('item_id','Item No')]) {
+    assert.throws(()=>parse(bad+'\n'+mmRow, 'cm', 0), /header is invalid/);
+  }
+});
+
+test('blanks and invalid dimension or decision flags are rejected; template fields do not default', () => {
+  assert.throws(()=>parse(header, 'cm', 0), /no cargo rows/);
+  assert.throws(()=>parse(header + '\n' + mmRow + '\nBAD', 'cm', 0), /row 3.*expected 9/);
+  assert.throws(()=>parse(mmRow.replace('601','0.01'), 'cm', 0), /read as cm/);
+  assert.throws(()=>parse(header+'\n'+mmRow.replace('601','60.1'), 'cm', 0), /read as mm/);
+  assert.throws(()=>parse(mmRow.replace('\tfalse\t','\t\t'), 'mm', 0), /stackable needs an explicit/);
+  assert.throws(()=>parse(mmRow.replace(/fixed$/,'diagonal'), 'mm', 0), /orientation must be fixed or yaw/);
+  assert.throws(()=>parse(mmRow,'mm',100), /at most 100/);
+});
+
+test('existing extended 15-column paste keeps handling fields and rejects DG metadata without flag', () => {
+  const row=mmRow+'\tpalletized\ttrue\tfalse\t\t\t';
+  const p=parse(row,'mm',0).parsed[0];
+  assert.deepEqual([p.load_unit_type,p.floor_only,p.dg_declaration_reference],['palletized','true',undefined]);
+  assert.throws(()=>parse(mmRow+'\tpalletized\ttrue\tfalse\tUN1263\t3\tII','mm',0), /requires dangerous-goods status/);
+});

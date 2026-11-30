@@ -87,7 +87,17 @@
       <table id="cargo-editor"><thead><tr><th>Row</th><th>Item ID</th><th>Name</th><th>Length</th><th>Width</th><th>Height</th><th>Gross weight kg</th><th>Qty</th><th>Dangerous goods</th><th>Temperature control</th><th>More item options</th></tr></thead><tbody id="cargo-rows"></tbody></table>
     </div>
     <div class="toolbar editor-toolbar"><button class="secondary" type="button" id="add-row">Add item row</button><button class="secondary" type="button" id="toggle-paste">Paste Excel rows</button><button type="submit" form="cargo-form" id="pack-cargo">Pack cargo</button><button type="button" class="secondary" id="copy-cargo-to-multi" data-destination="{% url 'multi-plan' %}?from=single">Copy cargo to multi-container planner</button></div><p class="subtle" id="planner-draft-feedback" role="status"></p>
-    <section id="paste-panel" class="paste-panel" hidden aria-labelledby="paste-title"><h3 id="paste-title">Paste spreadsheet rows</h3><p class="subtle">Copy the cargo cells from Excel in the column order shown in the CSV template, then paste them here. The first line may be a header. Dimensions use the selected unit; gross weight is kg. Include explicit true/false flags.</p><label for="excel-paste">Tab-separated rows</label><textarea id="excel-paste" rows="5" placeholder="BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;true&#9;yaw&#9;carton_crate&#9;false&#9;false&#9;&#9;&#9;"></textarea><div class="toolbar"><button class="secondary" type="button" id="apply-paste">Add pasted rows</button><button class="secondary" type="button" id="cancel-paste">Close</button></div><p id="paste-feedback" class="subtle" aria-live="polite"></p></section>
+    <section id="paste-panel" class="paste-panel" hidden aria-labelledby="paste-title">
+      <h3 id="paste-title">Paste spreadsheet rows</h3>
+      <p id="paste-help" class="subtle">Paste tab-separated cells in this order for 9 columns: item ID, name, length, width, height, gross kg, quantity, stackable (true/false), orientation (fixed/yaw). Without a header, dimensions use the editor unit: <strong id="paste-dimension-unit">mm</strong>. The <a href="{% url 'cargo-template' %}">CSV template</a> header uses <code>length_mm</code>, <code>width_mm</code>, <code>height_mm</code>; values under those headings are always millimetres and are converted to the editor unit.</p>
+      <p class="subtle">Example with an explicit millimetre header (copy a header and row from Excel):</p>
+      <pre class="subtle" style="overflow:auto" aria-label="Example spreadsheet cells">item_id&#9;name&#9;length_mm&#9;width_mm&#9;height_mm&#9;weight_kg&#9;quantity&#9;stackable&#9;orientation
+BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
+      <label for="excel-paste">Tab-separated rows</label>
+      <textarea id="excel-paste" rows="5" aria-describedby="paste-help paste-feedback"></textarea>
+      <div class="toolbar"><button class="secondary" type="button" id="apply-paste">Add pasted rows</button><button class="secondary" type="button" id="cancel-paste">Close</button></div>
+      <p id="paste-feedback" class="subtle" role="status"></p>
+    </section>
     <p id="manual-feedback" class="error" role="alert" tabindex="-1" hidden></p>
     <form method="post" id="cargo-form" action="{% url 'upload' %}">{% csrf_token %}<input type="hidden" name="cargo_csv" id="cargo-csv" value="{{ cargo_csv|escape }}"><input type="hidden" name="custom_profile_json" id="custom-profile-json" value="{{ custom_profile_json|escape }}"><input type="hidden" name="allocation_json" id="allocation-json" value="{{ allocation_json|escape }}"><input type="hidden" name="allowances_json" id="allowances-json" value="{{ allowances_json|escape }}"><input type="hidden" id="source-mode" value="manual"></form>
     <details id="csv-tools"><summary>Import or edit CSV instead</summary>
@@ -351,8 +361,73 @@
   document.getElementById('csv-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;const feedback=document.getElementById('upload-feedback');if(file.size>262144){feedback.textContent='CSV files must be under 256 KiB.';event.target.value='';return;}try{csvEditor.value=await file.text();setCsvMode(`${file.name} loaded. Review the CSV or load its rows into the editor.`);feedback.textContent=`${file.name} loaded. Choose Pack cargo when ready.`;}catch(_){feedback.textContent='The selected file could not be read. Try a UTF-8 CSV file.';}});
   document.getElementById('toggle-paste').addEventListener('click',()=>{const panel=document.getElementById('paste-panel');panel.hidden=!panel.hidden;if(!panel.hidden)document.getElementById('excel-paste').focus();});
   document.getElementById('cancel-paste').addEventListener('click',()=>{document.getElementById('paste-panel').hidden=true;});
-  document.getElementById('apply-paste').addEventListener('click',()=>{const field=document.getElementById('excel-paste'),feedback=document.getElementById('paste-feedback');try{let rows=field.value.replace(/(?:\r?\n)+$/,'').split(/\r?\n/).map(line=>line.split('\t'));let headers;if(rows.length&&rows[0][0].replace(/^\uFEFF/,'').trim().toLowerCase()==='item_id')headers=rows.shift().map(v=>v.trim());else headers=rows[0]?.length===requiredColumns.length?requiredColumns:rows[0]?.length===15?columns.slice(0,15):rows[0]?.length===17?columns.slice(0,17):columns;if(!rows.length||!requiredColumns.every(c=>headers.includes(c))||headers.some(c=>!columns.includes(c))||rows.some(r=>r.length!==headers.length))throw new Error('Paste either the original 9, legacy 15/17, or all 22 columns, in template order. Trailing empty cells are allowed.');if(rowBody.children.length+rows.length>100)throw new Error('The editor supports at most 100 source rows.');const idx=Object.fromEntries(headers.map((c,i)=>[c,i]));for(const r of rows){for(const f of booleanColumns)if(idx[f]!==undefined&&!['true','false','yes','no','1','0'].includes(String(r[idx[f]]).trim().toLowerCase()))throw new Error(`Use explicit true/false values for ${f}.`);if(!['fixed','yaw'].includes(String(r[idx.orientation]).trim().toLowerCase()))throw new Error('Use fixed/yaw orientation.');if(idx.load_unit_type!==undefined&&!acceptedLoadUnits.includes(String(r[idx.load_unit_type]).trim().toLowerCase()))throw new Error('Choose carton_crate, palletized, or drum_roll as the load-unit type.');const dg=idx.is_dg===undefined?false:boolValue(r[idx.is_dg]);if(!dg&&['un_number','imdg_class','packing_group'].some(f=>idx[f]!==undefined&&String(r[idx[f]]).trim()))throw new Error('DG classification requires dangerous-goods status.');}for(const row of rows){const values={item_id:'',name:'',length_mm:'',width_mm:'',height_mm:'',weight_kg:'',quantity:'1',stackable:'true',orientation:'fixed',load_unit_type:'carton_crate',floor_only:'false',is_dg:'false',un_number:'',imdg_class:'',packing_group:''};for(const c of headers){const value=row[idx[c]]??'';values[c]=booleanColumns.includes(c)||['orientation','load_unit_type'].includes(c)?String(value).trim().toLowerCase():value;}addRow(values);}sourceMode.value='manual';feedback.textContent=`Added ${rows.length} row${rows.length===1?'':'s'}. Review values and pack.`;field.value='';}catch(error){feedback.textContent=error.message;}});
-  function setDimensionUnit(newUnit,{includeRows=true}={}){const oldUnit=dimensionUnit.dataset.previous||dimensionUnit.value,place={mm:0,cm:1,m:3},pending=[];if(includeRows)for(const row of rowBody.querySelectorAll('tr'))for(const field of dimensionFields){const input=row.querySelector(`[data-field="${field}"]`);if(input.value!==''){const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);if(converted===null)throw new Error(`Cannot convert the current ${field.replace('_mm','')} value exactly; correct it before changing units.`);pending.push([input,converted]);}}for(const id of ['custom-inside-length','custom-inside-width','custom-inside-height','custom-door-width','custom-door-height']){const input=document.getElementById(id);if(input.value!==''){const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);if(converted===null)throw new Error(`Cannot convert the custom ${id.replace('custom-','').replaceAll('-',' ')} exactly; correct it before changing units.`);pending.push([input,converted]);}}for(const [input,value] of pending)input.value=value;dimensionUnit.value=newUnit;dimensionUnit.dataset.previous=newUnit;}
+  function parsePastedCargo(text, editorUnit, existingRowCount) {
+    const firstLine=text.replace(/^\uFEFF/,'').replace(/(?:\r?\n)+$/,'');
+    if(!firstLine.trim())throw new Error('Paste at least one row of tab-separated cargo cells.');
+    const rows=firstLine.split(/\r?\n/).map(line=>line.split('\t'));
+    const candidates=rows[0].map(cell=>cell.trim().toLowerCase());
+    const namedHeader=candidates[0]==='item_id'||candidates.filter(cell=>columns.includes(cell)).length>=2;
+    let headers;
+    if(namedHeader){
+      headers=candidates;
+      if(new Set(headers).size!==headers.length||headers.some(c=>!columns.includes(c))||requiredColumns.some(c=>!headers.includes(c))){
+        throw new Error('The header is invalid: use the CSV template names with each required column once. Named dimensions must be length_mm, width_mm and height_mm.');
+      }
+      rows.shift();
+    } else {
+      if(![9,15,17,22].includes(rows[0].length))throw new Error('Without a header, paste 9 columns in the order shown, or 15, 17 or 22 in template order.');
+      headers=columns.slice(0,rows[0].length);
+    }
+    if(!rows.length)throw new Error('The header is valid, but there are no cargo rows below it.');
+    if(existingRowCount+rows.length>100)throw new Error('The editor supports at most 100 source rows.');
+    const places={mm:0,cm:1,m:3};
+    if(!Object.hasOwn(places,editorUnit))throw new Error('Choose mm, cm or m before importing cargo.');
+    const sourcePlaces=namedHeader?0:places[editorUnit];
+    const parsed=rows.map((row,i)=>{
+      const label=`Pasted row ${i+(namedHeader?2:1)}:`;
+      if(row.length!==headers.length)throw new Error(`${label} expected ${headers.length} tab-separated columns. Keep empty optional cells.`);
+      const values=Object.fromEntries(headers.map((key,k)=>[key,row[k]]));
+      for(const key of booleanColumns){
+        if(!Object.hasOwn(values,key))continue;
+        values[key]=values[key].trim().toLowerCase();
+        if(!['true','false','yes','no','1','0'].includes(values[key]))throw new Error(`${label} ${key} needs an explicit true or false value.`);
+      }
+      values.orientation=values.orientation.trim().toLowerCase();
+      if(!['fixed','yaw'].includes(values.orientation))throw new Error(`${label} orientation must be fixed or yaw.`);
+      if(Object.hasOwn(values,'load_unit_type')){
+        values.load_unit_type=values.load_unit_type.trim().toLowerCase();
+        if(!acceptedLoadUnits.includes(values.load_unit_type))throw new Error(`${label} load-unit type must be carton_crate, palletized or drum_roll.`);
+      }
+      if(!boolValue(values.is_dg)&&['un_number','imdg_class','packing_group'].some(key=>values[key]?.trim())){
+        throw new Error(`${label} dangerous-goods classification requires dangerous-goods status.`);
+      }
+      for(const field of dimensionFields){
+        const mm=shiftDecimal(values[field],sourcePlaces);
+        if(mm===null||!/^[1-9]\d*$/.test(mm)){
+          throw new Error(`${label} ${field.replace('_mm','')} must be positive and equal to a whole number of millimetres. These dimensions are read as ${namedHeader?'mm':editorUnit}.`);
+        }
+        values[field]=shiftDecimal(mm,-places[editorUnit]);
+        if(values[field]===null)throw new Error(`${label} dimension cannot be converted exactly.`);
+      }
+      return values;
+    });
+    return {parsed, sourceUnit:namedHeader?'mm':editorUnit};
+  }
+  document.getElementById('apply-paste').addEventListener('click',()=>{
+    const field=document.getElementById('excel-paste'),feedback=document.getElementById('paste-feedback');
+    try{
+      const {parsed,sourceUnit}=parsePastedCargo(field.value,dimensionUnit.value,rowBody.children.length);
+      for(const row of parsed)addRow(row);
+      sourceMode.value='manual';
+      feedback.textContent=`Added ${parsed.length} row${parsed.length===1?'':'s'}. Dimensions read as ${sourceUnit}${sourceUnit===dimensionUnit.value?'':` and converted to ${dimensionUnit.value}`}. Review and pack.`;
+      field.removeAttribute('aria-invalid');
+      field.value='';
+    }catch(error){
+      feedback.textContent=error.message;
+      field.setAttribute('aria-invalid','true');
+    }
+  });
+  function setDimensionUnit(newUnit,{includeRows=true}={}){const oldUnit=dimensionUnit.dataset.previous||dimensionUnit.value,place={mm:0,cm:1,m:3},pending=[];if(includeRows)for(const row of rowBody.querySelectorAll('tr'))for(const field of dimensionFields){const input=row.querySelector(`[data-field="${field}"]`);if(input.value!==''){const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);if(converted===null)throw new Error(`Cannot convert the current ${field.replace('_mm','')} value exactly; correct it before changing units.`);pending.push([input,converted]);}}for(const id of ['custom-inside-length','custom-inside-width','custom-inside-height','custom-door-width','custom-door-height']){const input=document.getElementById(id);if(input.value!==''){const converted=shiftDecimal(input.value,place[oldUnit]-place[newUnit]);if(converted===null)throw new Error(`Cannot convert the custom ${id.replace('custom-','').replaceAll('-',' ')} exactly; correct it before changing units.`);pending.push([input,converted]);}}for(const [input,value] of pending)input.value=value;dimensionUnit.value=newUnit;dimensionUnit.dataset.previous=newUnit;document.getElementById('paste-dimension-unit').textContent=newUnit;}
   dimensionUnit.addEventListener('change',event=>{try{setDimensionUnit(event.target.value);manualFeedback.hidden=true;}catch(error){dimensionUnit.value=dimensionUnit.dataset.previous||'mm';manualFeedback.textContent=error.message;manualFeedback.hidden=false;}});
   dimensionUnit.dataset.previous='mm';
   const containerSelector=document.getElementById('container-selector'), customPanel=document.getElementById('custom-profile'), customJson=document.getElementById('custom-profile-json');

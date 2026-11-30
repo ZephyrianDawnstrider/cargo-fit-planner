@@ -26,3 +26,82 @@
     }, true);
   }
 })();
+
+(() => {
+  'use strict';
+  const compare = document.getElementById('multi-size-compare');
+  if (!compare || !globalThis.crypto?.subtle) return;
+  const form = document.getElementById('multi-plan-form');
+  const size = form.elements.namedItem('container_id');
+  const target = document.getElementById('multi-size-target');
+  const button = document.getElementById('multi-size-run');
+  const status = document.getElementById('multi-size-status');
+  const baseline = document.getElementById('multi-size-baseline');
+  const summary = document.getElementById('multi-size-baseline-summary');
+  const summaryData = document.getElementById('multi-size-metrics').dataset;
+  const storageKey = 'cargo-fit.multi-size-compare.v1';
+  const initialSize = size.value;
+  // Use the rendered submitted form snapshot, never retaining cargo or references in storage.
+  function workload() {
+    return JSON.stringify(Array.from(new FormData(form)).filter(([name]) =>
+      name !== 'csrfmiddlewaretoken' && name !== 'container_id'));
+  }
+  const initialWorkload = workload();
+  async function fingerprint(salt, fields) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + fields));
+    return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+  }
+  function render(data) {
+    summary.textContent = `${data.equipment} · ${data.used} containers found · ${data.placed} units placed · ${data.remaining} remaining · ${data.weight} kg placed · ${data.volume} m³ placed`;
+    baseline.hidden = false;
+  }
+  let pending;
+  try {
+    pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+    sessionStorage.removeItem(storageKey);
+    compare.hidden = false;
+  } catch (_) { return; }
+  let dirty = false;
+  let switchingSize = false;
+  function onEdit(event) {
+    if (!event.target.matches('textarea[name], select[name], input[name]:not([type=hidden])')) return;
+    dirty = true;
+    baseline.hidden = true;
+    compare.hidden = true;
+    if (!switchingSize) {
+      try { sessionStorage.removeItem(storageKey); } catch (_) { /* storage unavailable */ }
+    }
+  }
+  form.addEventListener('input', onEdit);
+  form.addEventListener('change', onEdit);
+  if (pending?.target === initialSize && pending?.source !== initialSize && pending.summary) {
+    fingerprint(pending.salt, initialWorkload).then(hash => {
+      if (!dirty && hash === pending.hash) render(pending.summary);
+    }).catch(() => {});
+  }
+  button.addEventListener('click', async () => {
+    if (dirty || !target.value || size.value !== initialSize || workload() !== initialWorkload || !form.reportValidity()) return;
+    button.disabled = true;
+    status.textContent = 'Preparing comparison…';
+    const nextSize = target.value;
+    try {
+      const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+      const hash = await fingerprint(salt, initialWorkload);
+      if (dirty || workload() !== initialWorkload || size.value !== initialSize || nextSize !== target.value) return;
+      const fields = ['equipment', 'used', 'placed', 'remaining', 'weight', 'volume'];
+      const old = Object.fromEntries(fields.map(field => [field, summaryData[field]]));
+      sessionStorage.setItem(storageKey, JSON.stringify({salt, hash, source: initialSize, target: nextSize, summary: old}));
+      size.value = nextSize;
+      // Reuse the existing stale-result guard; its event listener runs before ours.
+      switchingSize = true;
+      size.dispatchEvent(new Event('change', {bubbles: true}));
+      switchingSize = false;
+      render(old);
+      form.requestSubmit();
+    } catch (_) {
+      status.textContent = 'This tab could not keep the previous summary. You can still choose a size and repack normally.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();

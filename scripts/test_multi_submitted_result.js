@@ -68,3 +68,68 @@ test('a new successful result resets the guard', () => {
   assert.deepEqual(old.tryExports(), [true, true]);
   assert.deepEqual(page().tryExports(), [false, false]);
 });
+
+function comparison(storage = new Map(), equipment = '20std', cargo = 'fixture manifest', limit = '2') {
+  const edits = {};
+  const fresh = {hidden: false, querySelectorAll: () => []};
+  const baseline = {hidden: true}, compare = {hidden: true}, summary = {}, status = {};
+  const button = {addEventListener: (_, cb) => button.run = cb};
+  const target = {value: '40hc'};
+  let submission;
+  const edit = () => edits.change.forEach(cb => cb({target: {matches: () => true}}));
+  const size = {value: equipment, dispatchEvent: edit};
+  const form = {
+    elements: {namedItem: () => size},
+    addEventListener: (type, cb) => (edits[type] ??= []).push(cb),
+    reportValidity: () => true,
+    requestSubmit: () => { submission = size.value; },
+  };
+  runInNewContext(script, {
+    Event, TextEncoder, crypto: require('node:crypto').webcrypto,
+    FormData: class {
+      *[Symbol.iterator]() {
+        yield ['container_id', size.value];
+        yield ['cargo_csv', cargo];
+        yield ['max_containers', limit];
+        yield ['csrfmiddlewaretoken', equipment];
+      }
+    },
+    sessionStorage: {getItem: k => storage.get(k), removeItem: k => storage.delete(k), setItem: (k, v) => storage.set(k, v)},
+    document: {getElementById: id => ({
+      'multi-plan-form': form, 'multi-submitted-result': fresh, 'multi-draft-notice': {}, 'multi-draft-status': {},
+      'multi-size-compare': compare, 'multi-size-target': target, 'multi-size-run': button,
+      'multi-size-status': status, 'multi-size-baseline': baseline, 'multi-size-baseline-summary': summary,
+      'multi-size-metrics': {dataset: {equipment, used: '2', placed: '5', remaining: '1', weight: '71.5', volume: '0.811'}},
+    })[id]},
+  });
+  return {baseline, compare, summary, fresh, edit, run: () => button.run(), submission: () => submission};
+}
+
+test('explicit compare keeps only a read-only baseline of the unchanged submitted workload', async () => {
+  const storage = new Map();
+  const original = comparison(storage);
+  await original.run();
+  assert.equal(original.submission(), '40hc');
+  assert.equal(original.fresh.hidden, true);
+  assert.equal(original.baseline.hidden, false);
+  assert.equal([...storage.values()].join('').includes('fixture manifest'), false);
+  const current = comparison(storage, '40hc');
+  await new Promise(resolve => setTimeout(resolve, 30)); // WebCrypto completion.
+  assert.equal(current.fresh.hidden, false);
+  assert.equal(current.baseline.hidden, false);
+  assert.match(current.summary.textContent, /20std.*2 containers found.*5 units placed.*1 remaining.*71.5 kg.*0.811 m³/);
+  current.edit();
+  assert.equal(current.baseline.hidden, true);
+  assert.equal(current.fresh.hidden, true);
+});
+
+test('different cargo, different settings or a different target never display the baseline', async () => {
+  for (const args of [['40hc', 'other cargo', '2'], ['40hc', 'fixture manifest', '3'], ['40std', 'fixture manifest', '2']]) {
+    const storage = new Map();
+    await comparison(storage).run();
+    const current = comparison(storage, ...args);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(current.baseline.hidden, true);
+    assert.equal(storage.size, 0);
+  }
+});

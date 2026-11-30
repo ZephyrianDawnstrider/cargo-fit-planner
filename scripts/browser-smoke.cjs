@@ -58,6 +58,27 @@ async function main() {
     await unit.selectOption('mm');
     if (await length.inputValue() !== '600') throw new Error('m to mm conversion failed');
 
+    await unit.selectOption('cm');
+    await page.getByRole('button', { name: 'Paste Excel rows' }).click();
+    const pasteField = page.locator('#excel-paste');
+    const addPaste = page.getByRole('button', { name: 'Add pasted rows' });
+    const header = 'item_id\tname\tlength_mm\twidth_mm\theight_mm\tweight_kg\tquantity\tstackable\torientation';
+    const mmRow = 'MM-PASTE\tCarton\t601\t400\t350\t18\t1\tfalse\tfixed';
+    await pasteField.fill(header + '\n' + mmRow);
+    await addPaste.click();
+    if (await rows.nth(2).locator('[data-field="length_mm"]').inputValue() !== '60.1') throw new Error('Explicit mm paste was not converted exactly to cm');
+    await pasteField.fill('CM-PASTE\tCarton\t60.1\t40\t35\t18\t1\tfalse\tfixed');
+    await addPaste.click();
+    if (await rows.nth(3).locator('[data-field="length_mm"]').inputValue() !== '60.1') throw new Error('Headerless paste did not preserve selected cm values');
+    if (await page.locator('#paste-dimension-unit').textContent() !== 'cm') throw new Error('Paste help did not disclose selected unit');
+    await pasteField.fill(header.replace('width_mm', 'width_cm') + '\n' + mmRow);
+    await addPaste.click();
+    if (await rows.count() !== 4 || !(await page.locator('#paste-feedback').innerText()).includes('The header is invalid')) throw new Error('Invalid header changed rows or lacked a clear error');
+    await rows.nth(3).getByRole('button', { name: 'Remove cargo row' }).click();
+    await rows.nth(2).getByRole('button', { name: 'Remove cargo row' }).click();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await unit.selectOption('mm');
+
     await page.getByRole('button', { name: 'Add item row' }).click();
     if (await rows.count() !== 3) throw new Error('Add-row control failed');
     await rows.nth(2).getByRole('button', { name: 'Remove cargo row' }).click();
