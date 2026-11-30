@@ -176,9 +176,12 @@ def _safe_csv_row(row):
 @require_http_methods(["GET", "POST"])
 @never_cache
 def index(request):
+    sample_mode = request.GET.get("sample", "")
+    if sample_mode not in {"rows", "csv"}:
+        sample_mode = ""
     context = {
+        "sample_mode": sample_mode,
         "csv_template": CSV_TEMPLATE,
-        "demo_csv": DEMO_CSV,
         "vessel_provider_coverage": getattr(getattr(settings, "VESSEL_DATA_PROVIDER", None), "coverage", ""),
         "vesselfinder_embed_enabled": getattr(settings, "VESSELFINDER_EMBED_ENABLED", False),
         "weather_enabled": getattr(settings, "WEATHER_FREE_API_ENABLED", False),
@@ -195,6 +198,10 @@ def index(request):
         "allowances_json": "",
         "custom_selected": False,
     }
+    if request.method == "GET" and sample_mode:
+        # Seed only a separate sample workspace. Never substitute for submitted cargo.
+        context["cargo_csv"] = DEMO_CSV
+        context["sample_seed_csv"] = sample_mode == "csv"
     if request.method == "POST":
         source = request.POST.get("cargo_csv", "")
         selected_container_id = request.POST.get("container_id", "20std").strip()
