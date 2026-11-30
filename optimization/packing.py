@@ -23,6 +23,7 @@ import csv
 import io
 import math
 import re
+from itertools import product
 from typing import Any, Iterable
 
 
@@ -596,7 +597,8 @@ def _annotate_supported_loads(placed):
 
 
 def _candidate(item: dict[str, Any], placed: list[dict[str, Any]], budget: list[int],
-               container: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+               container: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    local_limit_hit = False
     inner = container["inside_mm"]
     door = container["door_mm"]
     for dx, dy, direction in _orientations(item):
@@ -625,28 +627,32 @@ def _candidate(item: dict[str, Any], placed: list[dict[str, Any]], budget: list[
             if support is not None:
                 xs.add(support["x"])
                 ys.add(support["y"])
-            for x in sorted(xs):
-                for y in sorted(ys):
-                    if budget[0] <= 0:
-                        return None, True
-                    budget[0] -= 1
-                    examined += 1
-                    if examined > MAX_CANDIDATE_CHECKS_PER_ORIENTATION:
-                        return None, False
-                    if x + dx > inner["length"] or y + dy > inner["width"]:
-                        continue
-                    if support is not None and not (
-                        support["x"] <= x and x + dx <= support["x"] + support["dx"]
-                        and support["y"] <= y and y + dy <= support["y"] + support["dy"]
-                    ):
-                        continue
-                    position = {"x": x, "y": y, "z": z, "dx": dx, "dy": dy, "dz": dz}
-                    if any(_overlap(position, p) for p in placed):
-                        continue
-                    if support is not None and _stacking_violation(placed + [{**item, **position}]):
-                        continue
-                    return {**position, "orientation": direction}, False
-    return None, False
+            for x, y in product(sorted(xs), sorted(ys)):
+                if examined == MAX_CANDIDATE_CHECKS_PER_ORIENTATION:
+                    local_limit_hit = True
+                    break
+                if budget[0] <= 0:
+                    return None, "search_budget_exhausted"
+                budget[0] -= 1
+                examined += 1
+                if x + dx > inner["length"] or y + dy > inner["width"]:
+                    continue
+                if support is not None and not (
+                    support["x"] <= x and x + dx <= support["x"] + support["dx"]
+                    and support["y"] <= y and y + dy <= support["y"] + support["dy"]
+                ):
+                    continue
+                position = {"x": x, "y": y, "z": z, "dx": dx, "dy": dy, "dz": dz}
+                if any(_overlap(position, p) for p in placed):
+                    continue
+                if support is not None and _stacking_violation(placed + [{**item, **position}]):
+                    continue
+                return {**position, "orientation": direction}, None
+            else:
+                continue
+            # Only this orientation is capped; try the next allowed orientation.
+            break
+    return None, "orientation_search_limit" if local_limit_hit else None
 
 
 def _mass_distribution(placed: list[dict[str, Any]], container: dict[str, Any]) -> dict[str, Any]:
@@ -745,13 +751,14 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
         if search_exhausted:
             unplaced.append({**item, "reason": "search_budget_exhausted"})
             continue
-        position, budget_exhausted = _candidate(item, placed, candidate_budget, container)
-        if budget_exhausted:
+        position, limit_reason = _candidate(item, placed, candidate_budget, container)
+        if limit_reason == "search_budget_exhausted":
             search_exhausted = True
             unplaced.append({**item, "reason": "search_budget_exhausted"})
             continue
         if position is None:
-            reason = "floor_only_no_floor_space" if item["floor_only"] else "no_feasible_space_found_by_heuristic"
+            reason = limit_reason or ("floor_only_no_floor_space" if item["floor_only"]
+                                      else "no_feasible_space_found_by_heuristic")
             unplaced.append({**item, "reason": reason})
             continue
         placed.append({**item, **position, "rotation_deg": 90 if position["orientation"] == "yaw" else 0})

@@ -293,6 +293,10 @@ class CargoMvpViewTests(SimpleTestCase):
         response = self.client.post(reverse("upload"), {"cargo_csv": "not,a,valid,header\n"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "item_id: required column is missing")
+        self.assertContains(response, 'id="packing-errors" class="error" role="alert" tabindex="-1"')
+        self.assertContains(response, 'id="packing-errors-edit-csv" href="#csv-editor"')
+        self.assertContains(response, '<details id="csv-tools" open>')
+        self.assertNotContains(response, 'id="result-title"')
 
     def test_validation_shows_multiple_row_field_errors_and_preserves_source(self):
         source = (

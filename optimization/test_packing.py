@@ -252,11 +252,11 @@ class PackingTests(unittest.TestCase):
         self.assertEqual(reasons["too-long"], "door_or_container_dimensions")
         self.assertEqual(reasons["fits"], "search_budget_exhausted")
 
-    def test_previous_per_orientation_candidate_bound_is_preserved(self):
+    def test_per_orientation_candidate_bound_is_preserved_and_reported(self):
         with patch("optimization.packing.MAX_CANDIDATE_CHECKS_PER_ORIENTATION", 1):
             result = pack_items([item("a"), item("b")])
         self.assertEqual(result["totals"]["placed_count"], 1)
-        self.assertEqual(result["unplaced"][0]["reason"], "no_feasible_space_found_by_heuristic")
+        self.assertEqual(result["unplaced"][0]["reason"], "orientation_search_limit")
 
     def test_named_container_profiles_flow_through_geometry_and_payload(self):
         long_item = item("long", length=6000, width=500, height=500)

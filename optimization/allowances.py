@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from .allocation import pack_allocated, validate_allocation, _config as _allocation_config, _select_quota
 from .manual_layout import validate_manual_layout, ManualLayoutError
-from .packing import _validate_items, _resolve_container, _custom_container, _mass_distribution, pack_items, _hold_summary
+from .packing import _validate_items, _resolve_container, _custom_container, _mass_distribution, pack_items, _hold_summary, _dimension_failures
 
 _FIELDS = ('dimension_tolerance_mm', 'horizontal_gap_mm', 'wall_clearance_mm',
            'roof_clearance_mm', 'door_clearance_mm')
@@ -74,16 +74,39 @@ def _transform(source, container, config):
     return transformed, profile
 
 
-def _restore(engine, source, container, config):
+def _allowance_dimension_failures(item, container, config, customer):
+    """Describe physical limits, excluding the engine-only trailing gap."""
+    wall, roof, door, tolerance = (config[key] for key in (
+        'wall_clearance_mm', 'roof_clearance_mm', 'door_clearance_mm', 'dimension_tolerance_mm'))
+    effective = {
+        'inside_mm': {key: size - (roof if key == 'height' else 2*wall)
+                      for key, size in container['inside_mm'].items()},
+        'door_mm': {key: size - door for key, size in container['door_mm'].items()},
+    }
+    envelope = {**item, **{key: item[key]+tolerance for key in ('length_mm', 'width_mm', 'height_mm')}}
+    reserved = None
+    if customer is not None and customer['region'] is not None:
+        bounds = _combined_region_bounds(customer, container, config)
+        reserved = {dim: bounds[axis][1]-bounds[axis][0]
+                    for axis, dim in zip('xyz', ('length', 'width', 'height'))}
+    return _dimension_failures(envelope, effective, reserved)
+
+
+def _restore(engine, source, container, config, allocation=None):
     result = deepcopy(engine)
     originals = {p['item_id']: p for p in source}
-    wall, t, gap = config['wall_clearance_mm'], config['dimension_tolerance_mm'], config['horizontal_gap_mm']
+    wall, t = config['wall_clearance_mm'], config['dimension_tolerance_mm']
+    owners = ({ident: c for c in _allocation_config(allocation, source, container)
+               for ident in c['source_item_ids']} if allocation is not None else {})
     for status in ('placed', 'unplaced'):
         for p in result[status]:
             original = originals[p['item_id']]
             p.update({key: value for key, value in original.items() if key != 'orientation'})
             if status == 'unplaced':
                 p['orientation'] = original['orientation']
+                if p['reason'] == 'door_or_container_dimensions':
+                    p['dimension_failures'] = _allowance_dimension_failures(
+                        p, container, config, owners.get(p.get('source_item_id')))
                 continue
             dx, dy = original['length_mm'], original['width_mm']
             if p['rotation_deg'] == 90:
@@ -193,7 +216,7 @@ def _pack_combined(source, container, allocation, config):
               'totals': {'input_count': len(source), 'placed_count': len(placed), 'unplaced_count': len(unplaced),
                          **{k:v for k,v in hold_summary.items() if k != 'readiness'},
                          'placed_weight_kg': sum(int(round(p['weight_kg']*1000)) for p in placed)/1000}}
-    return _validate_combined(_restore(engine, source, container, config), allocation, config)
+    return _validate_combined(_restore(engine, source, container, config, allocation), allocation, config)
 
 
 def pack_with_allowances(items, container_id='20std', custom_profile=None, allocation=None, allowances=None):
@@ -255,5 +278,5 @@ def validate_with_allowances(result, placements, source_items, allowances=None, 
                 'Measured cargo boxes may still be separate.',
                 exc.item_ids) from None
         raise
-    restored = _restore(checked, source, result['container'], config)
+    restored = _restore(checked, source, result['container'], config, allocation)
     return _validate_combined(restored, allocation, config) if allocation is not None else restored
