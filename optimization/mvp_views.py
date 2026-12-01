@@ -14,6 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .packing import CONTAINERS, CSV_TEMPLATE, DEMO_CSV, CsvValidationError, pack_items, parse_csv
+from .equipment_catalog import ISO_SIZE_TYPE_SOURCE_URL, REFERENCE_EQUIPMENT
 from .pricing import RATE_FIELDS, quote_fields, estimate
 from .tracking import TrackingError, get_ais_status, get_marine_forecast
 
@@ -187,6 +188,8 @@ def index(request):
         "weather_enabled": getattr(settings, "WEATHER_FREE_API_ENABLED", False),
         "ais_status": ({"status": "provider_adapter_configured"} if getattr(settings, "VESSEL_DATA_PROVIDER", None) is not None else get_ais_status()),
         "container_choices": _container_choices(),
+        "reference_equipment": REFERENCE_EQUIPMENT,
+        "equipment_iso_source_url": ISO_SIZE_TYPE_SOURCE_URL,
         "selected_container_id": "20std",
         "selected_profile": _selected_profile("20std"),
         "shipment": {field: "" for field in SHIPMENT_FIELDS},
@@ -310,7 +313,7 @@ def export_csv(request):
             "container_family", "container_type", "container_status", "profile_notice",
             "profile_length_mm", "profile_width_mm", "profile_height_mm", "door_width_mm",
             "door_height_mm", "payload_limit_kg", "profile_source_url", "profile_source_checked",
-            "dimensions_source_kind", "dimensions_source_reference", "whole_load_cost_estimate", "cost_currency", "cost_status", *SHIPMENT_FIELDS.keys(),
+            "dimensions_source_kind", "dimensions_source_reference", "whole_load_cost_estimate", "cost_currency", "cost_status", *SHIPMENT_FIELDS.keys(), "hs_code",
         ]
         writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()

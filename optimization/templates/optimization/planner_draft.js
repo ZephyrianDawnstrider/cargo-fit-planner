@@ -52,7 +52,7 @@
         if (!Array.isArray(draft.rows) || draft.rows.length > 100 ||
             !['mm','cm','m'].includes(draft.unit) || !['csv','manual'].includes(draft.mode) ||
             typeof draft.csv !== 'string' || !draft.rows.every(row => row &&
-              columns.every(field => typeof row[field] === 'string'))) return;
+              columns.every(field => typeof row[field] === 'string' || (field === 'hs_code' && row[field] === undefined)))) return;
         renderDimensionUnit(draft.unit);
         setManualRows(draft.rows);
         csvEditor.value = draft.csv;

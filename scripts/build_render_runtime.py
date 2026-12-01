@@ -19,6 +19,7 @@ ALLOWLIST = (
     "optimization/__init__.py",
     "optimization/admission.py",
     "optimization/mvp_views.py",
+    "optimization/equipment_catalog.py",
     "optimization/benchmark.py",
     "optimization/benchmark_views.py",
     "optimization/multi_views.py",

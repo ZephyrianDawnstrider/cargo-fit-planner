@@ -6,9 +6,15 @@
 
 ## Try it in a minute
 
-1. Open the planner, select **Load sample cargo**, then **Pack cargo**.
+1. Open the planner, select **Load sample cargo (new tab)**, then select **Pack cargo** there. Your original tab and draft stay intact.
 2. Inspect the 3D layout and leftover list. Export CSV or JSON to inspect the placements.
 3. Open **Packing benchmark** for the comparison. On the multi-container planner, **Try packing more units** runs an optional, bounded second attempt.
+
+## Equipment and commodity references
+
+The selected-container sketch updates before packing; submitted placements remain tied to the equipment used for that result. [ISO 668](https://www.iso.org/standard/76912.html) describes external classification and ratings; [BIC’s size/type guide](https://www.bic-code.org/size-type-code/) explains the ISO 6346 codes. The reefer, open top and flat rack in the equipment reference are carrier-specific examples, not supported packing modes.
+
+Optional item `hs_code` records a declared [six-digit international HS classification](https://www.wcoomd.org/en/topics/nomenclature/overview/harmonized_system_faq.aspx) as text. Import the CSV column as text in spreadsheets so leading zeros survive. Cargo Fit checks only the format, not the classification, a national tariff extension, or shipping permission. Dangerous goods and temperature-controlled cargo still require separate review.
 
 ## What the benchmark shows
 

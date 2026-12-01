@@ -42,6 +42,7 @@ CSV_HEADERS = (
 OPTIONAL_CSV_HEADERS = (
     "load_unit_type", "floor_only", "is_dg", "un_number", "imdg_class", "packing_group", "max_supported_load_kg", "stacking_rating_source",
     "requires_temperature_control", "temperature_min_c", "temperature_max_c", "handling_source", "dg_declaration_reference",
+    "hs_code",
 )
 LOAD_UNIT_TYPES = {"carton_crate", "palletized", "drum_roll"}
 MAX_CSV_BYTES = 1_000_000
@@ -120,6 +121,15 @@ def _parse_flag(value: str) -> bool:
     if normalized in {"false", "no", "0"}:
         return False
     raise ValueError("must be true/false, yes/no, or 1/0")
+
+
+def _hs_code(value: Any) -> str:
+    """Validate a user declaration's format, not the goods' classification."""
+    if isinstance(value, str):
+        code = value.strip()
+        if not code or re.fullmatch(r"[0-9]{6}", code):
+            return code
+    raise ValueError("must be blank or exactly six ASCII digits as text (keep leading zeros)")
 
 
 def parse_csv(text: str) -> list[dict[str, Any]]:
@@ -266,6 +276,11 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
             rating_source = (row.get("stacking_rating_source") or "").strip()
             if len(rating_source) > 200 or (top_load is not None and top_load > 0 and not rating_source):
                 add_error(row_number, "stacking_rating_source", "positive rating requires a source, at most 200 characters")
+            hs_code = ""
+            try:
+                hs_code = _hs_code(row.get("hs_code") or "")
+            except ValueError as exc:
+                add_error(row_number, "hs_code", str(exc))
             dg_metadata = {}
             for field, limit in (("un_number", 16), ("imdg_class", 16), ("packing_group", 16)):
                 value = (row.get(field) or "").strip()
@@ -307,6 +322,7 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
                     "load_unit_type": load_unit_type,
                     "floor_only": optional_flags["floor_only"],
                     "is_dg": optional_flags["is_dg"],
+                    **({"hs_code": hs_code} if hs_code else {}),
                     **dg_metadata,
                     **special,
                 })
@@ -436,6 +452,12 @@ def _validate_items(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             data[field] = value.strip()
             if data[field] and not data["is_dg"]:
                 raise ValueError(f"item {item_id}: {field} requires is_dg=true")
+        try:
+            hs_code = _hs_code(item.get("hs_code", ""))
+        except ValueError as exc:
+            raise ValueError(f"item {item_id}: hs_code {exc}") from exc
+        if hs_code:
+            data["hs_code"] = hs_code
         data.update(_special_handling({**item, "is_dg": data["is_dg"]}))
         if "source_item_id" in item:
             data["source_item_id"] = str(item["source_item_id"])

@@ -68,6 +68,48 @@
     .capacity-overview dd { margin:4px 0 0; color:var(--muted); overflow-wrap:anywhere; }
     .capacity-overview strong { color:var(--text); font-size:1.35rem; font-variant-numeric:tabular-nums; }
     @media(max-width:420px) { .capacity-overview { grid-template-columns:minmax(0,1fr); } }
+    /* The same proportions apply before and after packing. */
+    main { max-width: 1740px; }
+    .workspace,.workspace:has(#scene) { grid-template-columns: minmax(0,11fr) minmax(0,9fr); gap:clamp(12px,1.4vw,24px); }
+    @media(min-width:1220px) { .workspace,.workspace:has(#scene) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(min-width:1540px) { .workspace,.workspace:has(#scene) { grid-template-columns:minmax(0,2fr) minmax(0,3fr); } }
+    @media(max-width:860px) { .workspace,.workspace:has(#scene) { grid-template-columns:minmax(0,1fr); } }
+    .workspace-links { margin:0 0 8px; }
+    .hero { margin:4px 0 0; padding:8px 12px; }
+    .workspace > .entry-panel,.workspace > .result-sidebar { margin:10px 0; padding:clamp(12px,1.25vw,20px); }
+    .entry-panel h2 { margin-bottom:6px; }
+    .quick-start .toolbar { gap:4px 12px; font-size:13px; }
+    .entry-panel .equipment-selector { margin:8px 0; padding:7px 10px; }
+    .equipment-selector label { display:block; font-size:13px; font-weight:700; }
+    .equipment-selector #profile-summary { margin:4px 0 0; }
+    .entry-unit { margin:8px 0 0; }
+    #manual-unit-help { margin:4px 0 8px; }
+    .editor-toolbar,.pack-actions { margin:7px 0 0; gap:6px; }
+    .pack-actions button { min-height:44px; }
+    #planner-draft-feedback:empty { display:none; }
+    #cargo-rows td { padding:2px 4px; }
+    #cargo-rows td:first-child::before { content:attr(data-label); }
+    #cargo-rows td:first-child { grid-column:auto; flex-direction:column; justify-content:initial; }
+    #cargo-rows .row-handling details > summary { font-size:13px; }
+    #cargo-rows td:last-child { grid-column:1/-1; flex-direction:row; align-items:center; justify-content:space-between; }
+    #cargo-rows td:last-child::before { content:none; }
+    #cargo-rows td:last-child .remove-row { padding:5px 9px; }
+    .editor-options { margin:10px 0 0; }
+    .editor-options > summary { padding-block:4px; }
+    .editor-options > details,.entry-panel > details.profile-card { padding:8px 10px; margin:8px 0 0; }
+    #equipment-preview h3 { margin:0 0 8px; font-size:18px; }
+    #equipment-preview:not([hidden]) + #submitted-result { margin-top:18px; padding-top:12px; border-top:1px solid var(--border); }
+    .selected-profile-readout p { margin:2px 0 8px; }
+    .profile-diagram { min-height:130px; aspect-ratio:640/280; border:1px solid var(--border); }
+    .profile-diagram svg { width:100%; height:100%; }
+    .profile-diagram svg[hidden] { display:none; }
+    .profile-diagram .note { margin:10px 14px; text-align:center; }
+    .equipment-side { fill:var(--surface); fill-opacity:.7; stroke:var(--frame); stroke-width:2; }
+    .equipment-edges { fill:none; stroke:var(--frame); stroke-width:2; stroke-linejoin:round; }
+    .equipment-door { fill:var(--link); fill-opacity:.18; stroke:var(--link); stroke-width:3; stroke-linejoin:round; }
+    .door-key { display:inline-block; width:.8em; height:.8em; margin-inline-end:.2em; border:2px solid var(--link); border-radius:2px; }
+    .profile-diagram-caption { margin:8px 0 0; }
+    @media(max-width:600px) { .quick-start .toolbar a { padding-block:4px; } }
   </style>
 </head>
 <body><a href="#main-content" class="skip-link">Skip to main content</a>
@@ -82,16 +124,18 @@
       {% if sample_mode %}
       <p id="sample-workspace"><strong>Sample workspace.</strong> Start with the example and select Pack cargo. If you opened this from another planner tab, close this tab to return to your unchanged work.</p>
       {% else %}
-      <p><strong>First time?</strong> Open a sample in a new tab, or fill in your own rows below and select Pack cargo. The sample will not replace this tab's work.</p>
-      <div class="toolbar"><a class="button secondary" id="load-demo" href="{% url 'upload' %}?sample=rows" target="_blank" rel="noopener noreferrer">Load sample cargo (new tab)</a><a href="{% url 'multi-plan' %}?demo=loading" target="_blank" rel="noopener noreferrer">Open the loading demo (new tab)</a></div>
+      <div class="toolbar"><a id="load-demo" href="{% url 'upload' %}?sample=rows" target="_blank" rel="noopener noreferrer">Load sample cargo (new tab)</a><a href="{% url 'multi-plan' %}?demo=loading" target="_blank" rel="noopener noreferrer">Open the loading demo (new tab)</a></div>
       {% endif %}
     </div>
+    <fieldset class="profile-card equipment-selector"><legend>Equipment for this pack</legend><label for="container-selector">Container size and type</label><select id="container-selector" aria-describedby="profile-summary" name="container_id" form="cargo-form">{% for choice in container_choices %}<option value="{{ choice.id }}" data-summary="{{ choice.summary }}" data-inside-length="{{ choice.profile.inside_mm.length }}" data-inside-width="{{ choice.profile.inside_mm.width }}" data-inside-height="{{ choice.profile.inside_mm.height }}" data-door-width="{{ choice.profile.door_mm.width }}" data-door-height="{{ choice.profile.door_mm.height }}" {% if selected_container_id == choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}<option value="custom_dry" data-summary="Enter the measured dimensions and payload below. These values are unverified; actual equipment values govern." {% if selected_container_id == 'custom_dry' %}selected{% endif %}>Custom measured dry freight container · unverified</option></select><p id="profile-summary" class="subtle" role="status">{{ selected_profile.name }} · inside {{ selected_profile.inside_mm.length }} × {{ selected_profile.inside_mm.width }} × {{ selected_profile.inside_mm.height }} mm · door {{ selected_profile.door_mm.width }} × {{ selected_profile.door_mm.height }} mm · {{ selected_profile.max_payload_kg }} kg example payload. Carrier and actual equipment/CSC plate values govern.</p></fieldset>
+    <section id="custom-profile" class="profile-card" {% if selected_container_id != 'custom_dry' %}hidden{% endif %} aria-labelledby="custom-profile-title"><h3 id="custom-profile-title">Custom measured dry freight container</h3><p class="note"><strong>Unverified measurements.</strong> Enter measurements for a closed dry freight container only. Dry-freight trailers, swap bodies, reefers and special equipment need their own family rules and are not accepted here. Enter all dimensions in the selected unit. This does not certify equipment capacity.</p><div class="form-grid"><label>Profile name <input id="custom-name" maxlength="120"></label><label><span data-dimension-heading="Inside length">Inside length (mm)</span> <input id="custom-inside-length" inputmode="decimal"></label><label><span data-dimension-heading="Inside width">Inside width (mm)</span> <input id="custom-inside-width" inputmode="decimal"></label><label><span data-dimension-heading="Inside height">Inside height (mm)</span> <input id="custom-inside-height" inputmode="decimal"></label><label><span data-dimension-heading="Door width">Door width (mm)</span> <input id="custom-door-width" inputmode="decimal"></label><label><span data-dimension-heading="Door height">Door height (mm)</span> <input id="custom-door-height" inputmode="decimal"></label><label>Maximum payload (kg) <input id="custom-payload" inputmode="decimal"></label><label>Measurement source <select id="custom-source-kind"><option value="">Choose…</option><option value="user_measurement">My measurement</option><option value="equipment_plate">Equipment plate</option><option value="carrier_document">Carrier document</option></select></label><label>Source reference <input id="custom-source-reference" maxlength="240" placeholder="Plate label, document title, or note"></label></div><p class="subtle">Custom profiles are marked unverified and are stored only in this submitted result. No equipment lookup is performed.</p></section>
     <div class="toolbar entry-unit"><label for="dimension-unit">Dimension entry unit (metric only)</label><select id="dimension-unit" aria-describedby="manual-unit-help"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option></select></div>
     <p class="subtle" id="manual-unit-help">Enter dimensions as numbers in <strong data-editor-unit>mm</strong>. Use the outside dimensions and total weight of each box, crate or loaded pallet, including its packaging. Convert inches, feet or yards to metric before entering cargo; do not mix units or add suffixes.</p>
     <div class="scroll editor-scroll" tabindex="0" aria-label="Editable cargo rows; scroll horizontally if needed">
       <table id="cargo-editor"><thead><tr><th>Item ID</th><th>Name</th><th data-dimension-heading="Length">Length (mm)</th><th data-dimension-heading="Width">Width (mm)</th><th data-dimension-heading="Height">Height (mm)</th><th>Gross weight kg</th><th>Qty</th><th>Dangerous goods</th><th>Temperature control</th><th>More item options</th><th>Row actions</th></tr></thead><tbody id="cargo-rows"></tbody></table>
     </div>
     <div class="toolbar editor-toolbar"><button class="secondary" type="button" id="add-row">Add item row</button><button class="secondary" type="button" id="toggle-paste" aria-expanded="false" aria-controls="paste-panel">Paste Excel rows</button></div>
+    <div class="toolbar pack-actions"><button type="submit" form="cargo-form" id="pack-cargo">Pack cargo</button>{% if not sample_mode %}<button type="button" class="secondary" id="copy-cargo-to-multi" data-destination="{% url 'multi-plan' %}?from=single">Copy to multi-container planner</button>{% endif %}</div><p class="subtle" id="planner-draft-feedback" role="status"></p>
     <section id="paste-panel" class="paste-panel" hidden aria-labelledby="paste-title">
       <h3 id="paste-title">Paste spreadsheet rows</h3>
       <p id="paste-help" class="subtle">Paste tab-separated cells in this order for 9 columns: item ID, name, length, width, height, gross kg, quantity, stackable (true/false), orientation (fixed/yaw). Marking an item stackable does not let the planner place anything above it unless you also provide a positive maximum weight it can support and the rating source. Without a header, explicitly select the unit used for every pasted dimension, independently of the editor unit. The <a href="{% url 'cargo-template' %}">CSV template</a> header uses <code>length_mm</code>, <code>width_mm</code>, <code>height_mm</code>; these override the unit below. Convert imperial values before pasting. Do not mix units or include unit suffixes.</p>
@@ -121,14 +165,11 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       {% else %}<h3 id="validation-title">Could not pack this cargo</h3><p>{{ error }}</p>{% endif %}
     </section>
     {% endif %}
-    <fieldset class="profile-card"><legend>Equipment for this pack</legend><label for="container-selector">Container size and type</label><select id="container-selector" aria-describedby="profile-summary" name="container_id" form="cargo-form">{% for choice in container_choices %}<option value="{{ choice.id }}" data-summary="{{ choice.summary }}" {% if selected_container_id == choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}<option value="custom_dry" data-summary="Enter the measured dimensions and payload below. These values are unverified; actual equipment values govern." {% if selected_container_id == 'custom_dry' %}selected{% endif %}>Custom measured dry freight container · unverified</option></select><p id="profile-summary" class="subtle" role="status">{{ selected_profile.name }} · inside {{ selected_profile.inside_mm.length }} × {{ selected_profile.inside_mm.width }} × {{ selected_profile.inside_mm.height }} mm · door {{ selected_profile.door_mm.width }} × {{ selected_profile.door_mm.height }} mm · {{ selected_profile.max_payload_kg }} kg example payload. Carrier and actual equipment/CSC plate values govern.</p></fieldset>
-    <section id="custom-profile" class="profile-card" {% if selected_container_id != 'custom_dry' %}hidden{% endif %} aria-labelledby="custom-profile-title"><h3 id="custom-profile-title">Custom measured dry freight container</h3><p class="note"><strong>Unverified measurements.</strong> Enter measurements for a closed dry freight container only. Dry-freight trailers, swap bodies, reefers and special equipment need their own family rules and are not accepted here. Enter all dimensions in the selected unit. This does not certify equipment capacity.</p><div class="form-grid"><label>Profile name <input id="custom-name" maxlength="120"></label><label><span data-dimension-heading="Inside length">Inside length (mm)</span> <input id="custom-inside-length" inputmode="decimal"></label><label><span data-dimension-heading="Inside width">Inside width (mm)</span> <input id="custom-inside-width" inputmode="decimal"></label><label><span data-dimension-heading="Inside height">Inside height (mm)</span> <input id="custom-inside-height" inputmode="decimal"></label><label><span data-dimension-heading="Door width">Door width (mm)</span> <input id="custom-door-width" inputmode="decimal"></label><label><span data-dimension-heading="Door height">Door height (mm)</span> <input id="custom-door-height" inputmode="decimal"></label><label>Maximum payload (kg) <input id="custom-payload" inputmode="decimal"></label><label>Measurement source <select id="custom-source-kind"><option value="">Choose…</option><option value="user_measurement">My measurement</option><option value="equipment_plate">Equipment plate</option><option value="carrier_document">Carrier document</option></select></label><label>Source reference <input id="custom-source-reference" maxlength="240" placeholder="Plate label, document title, or note"></label></div><p class="subtle">Custom profiles are marked unverified and are stored only in this submitted result. No equipment lookup is performed.</p></section>
-    <div class="toolbar editor-toolbar"><button type="submit" form="cargo-form" id="pack-cargo">Pack cargo</button>{% if not sample_mode %}<button type="button" class="secondary" id="copy-cargo-to-multi" data-destination="{% url 'multi-plan' %}?from=single">Copy cargo to multi-container planner</button>{% endif %}</div><p class="subtle" id="planner-draft-feedback" role="status"></p>
-    <h3>Optional settings and guidance</h3>
+    <details class="profile-card"><summary>Browse equipment reference</summary><p class="note">Carrier examples, not universal specifications. Verify the assigned unit and carrier limits. Reference profiles cannot be selected for dry-box packing.</p>{% if reference_equipment %}<div class="catalogue-grid">{% for profile in reference_equipment %}<article class="catalogue-card"><h3>{{ profile.name }}</h3><p>ISO {{ profile.iso_code }} · {{ profile.nominal_exterior }}</p><dl>{% for label, value in profile.measurements %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>{% if profile.max_payload_kg %}<p>Example payload: {{ profile.max_payload_kg }} kg</p>{% endif %}<p class="subtle">{{ profile.notice }} <a href="{{ profile.source_url }}" target="_blank" rel="noopener">Carrier source</a></p></article>{% endfor %}</div>{% if equipment_iso_source_url %}<p class="subtle"><a href="{{ equipment_iso_source_url }}" target="_blank" rel="noopener">BIC ISO size and type codes</a></p>{% endif %}{% endif %}<div class="catalogue-grid"><article class="catalogue-card"><h3>Supported dry-container examples</h3><p>20 ft standard, 40 ft standard and 40 ft high cube dry steel examples. Custom measured dry closed box is unverified.</p></article><article class="catalogue-card"><h3>Road chassis carrying a freight container</h3><p>The same container geometry can be assessed; the chassis, axles, road limits and vehicle/load securement are not modeled. Treat road transport as a separate manual hold.</p></article><article class="catalogue-card"><h3>Container profiles · specification only</h3><p>45 ft high cube, ventilated, reefer, open-top and hardtop containers are not accepted by this dry-box calculation; their distinct profiles and operating constraints remain unmodeled.</p></article><article class="catalogue-card"><h3>Road freight bodies · manual planning hold</h3><p>Dry-box and curtain-side trailers, swap bodies, and freight containers on road chassis require separate opening, axle, floor, support and securement rules. The container-on-chassis case uses container geometry only; road transport stays on hold.</p></article><article class="catalogue-card"><h3>Specialized equipment · manual planning hold</h3><p>Flat-rack/platform and paper or coil equipment require support-point, centre-of-gravity, overhang and securing rules that are not modeled.</p></article><article class="catalogue-card"><h3>Tank equipment · out of scope for box packing</h3><p>Tank containers need separate volumetric and liquid-load methods; a rectangular box fit does not represent their cargo.</p></article></div><p class="subtle">Equipment-family references: <a href="https://www.maersk.com/support/faqs/2024/07/01/types-and-sizes-of-containers" target="_blank" rel="noopener">Maersk container families</a> · <a href="https://www.hapag-lloyd.com/de/services-information/cargo-fleet/container/container-type-groups.html" target="_blank" rel="noopener">Hapag-Lloyd type groups</a> · <a href="https://www.krone-trailer.com/en/products/" target="_blank" rel="noopener">KRONE trailer and swap-system families</a>.</p></details>
+    <details class="editor-options" id="editor-options"{% if error and not validation_errors %} open{% endif %}><summary>Optional settings and guidance</summary>
     <details><summary>Measurement and stacking guidance</summary><p class="note">Add gross load units one per row, or paste tab-separated rows copied from Excel. Dimensions convert to whole millimetres; gross weight stays in kilograms at 0.001 kg precision. Palletized dimensions and weight include the pallet. “Floor only” prevents stacking this unit above cargo; “can support cargo above” is permission only. A positive rated top-load limit and rating source are also required before any cargo can be stacked on a unit. Blank means unknown, so nothing is placed above it. Up to 100 expanded units per pack.</p>
     <p class="note">Handling update: older manifests still load, but “stackable” alone no longer permits a stack. Enter the package’s reported maximum cargo mass above it and its source; blank/unknown capacity means no cargo above. The limit covers every unit above through the support chain, not just the next box. Only one full-footprint supporting unit is modeled; no bridging, tilt, tipping, shared supports or dynamic strength approval.</p></details>
     <div class="toolbar"><a class="button secondary" href="{% url 'cargo-template' %}">CSV template</a></div>
-    <details class="profile-card"><summary>Browse other equipment families</summary><p class="note">Only the three named dry-container examples and an explicitly measured custom dry closed box currently use this packer. Other equipment is shown for planning context, not selectable geometry.</p><div class="catalogue-grid"><article class="catalogue-card"><h3>Supported dry-container examples</h3><p>20 ft standard, 40 ft standard and 40 ft high cube dry steel examples. Custom measured dry closed box is unverified.</p></article><article class="catalogue-card"><h3>Road chassis carrying a freight container</h3><p>The same container geometry can be assessed; the chassis, axles, road limits and vehicle/load securement are not modeled. Treat road transport as a separate manual hold.</p></article><article class="catalogue-card"><h3>Container profiles · specification only</h3><p>45 ft high cube, ventilated, reefer, open-top and hardtop containers are not accepted by this dry-box calculation; their distinct profiles and operating constraints remain unmodeled.</p></article><article class="catalogue-card"><h3>Road freight bodies · manual planning hold</h3><p>Dry-box and curtain-side trailers, swap bodies, and freight containers on road chassis require separate opening, axle, floor, support and securement rules. The container-on-chassis case uses container geometry only; road transport stays on hold.</p></article><article class="catalogue-card"><h3>Specialized equipment · manual planning hold</h3><p>Flat-rack/platform and paper or coil equipment require support-point, centre-of-gravity, overhang and securing rules that are not modeled.</p></article><article class="catalogue-card"><h3>Tank equipment · out of scope for box packing</h3><p>Tank containers need separate volumetric and liquid-load methods; a rectangular box fit does not represent their cargo.</p></article></div><p class="subtle">Equipment-family references: <a href="https://www.maersk.com/support/faqs/2024/07/01/types-and-sizes-of-containers" target="_blank" rel="noopener">Maersk container families</a> · <a href="https://www.hapag-lloyd.com/de/services-information/cargo-fleet/container/container-type-groups.html" target="_blank" rel="noopener">Hapag-Lloyd type groups</a> · <a href="https://www.krone-trailer.com/en/products/" target="_blank" rel="noopener">KRONE trailer and swap-system families</a>.</p></details>
     <details class="profile-card"><summary>Shipment and document references</summary><p class="subtle">Optional references are carried into exports; they do not reserve equipment or create a booking or bill of lading.</p><div class="form-grid"><label>Shipment reference <input name="shipment_reference" form="cargo-form" maxlength="80" value="{{ shipment.shipment_reference|default:'' }}"></label><label>Booking reference <input name="booking_reference" form="cargo-form" maxlength="80" value="{{ shipment.booking_reference|default:'' }}"></label><label>Bill of lading number <input name="bill_of_lading" form="cargo-form" maxlength="80" value="{{ shipment.bill_of_lading|default:'' }}"></label><label>Shipper <input name="shipper" form="cargo-form" maxlength="120" value="{{ shipment.shipper|default:'' }}"></label><label>Consignee <input name="consignee" form="cargo-form" maxlength="120" value="{{ shipment.consignee|default:'' }}"></label><label>Origin <input name="origin" form="cargo-form" maxlength="100" value="{{ shipment.origin|default:'' }}"></label><label>Destination <input name="destination" form="cargo-form" maxlength="100" value="{{ shipment.destination|default:'' }}"></label></div></details>
     <details class="profile-card"><summary>Editable freight quote (optional)</summary><p class="note">No universal freight average is assumed. Enter a dated carrier quote for this route and equipment. Unmatched or expired quotes remain unpriced, never free. Measured custom boxes remain unpriced because quotes cannot be matched to a specific measured box. This estimate applies to placed cargo only; it does not affect geometric packing.</p><div class="form-grid"><label>Quoted amount <input name="rate_amount" form="cargo-form" maxlength="30" value="{{ quote.rate_amount|default:'' }}"></label><label>Currency code, e.g. INR <input name="rate_currency" form="cargo-form" maxlength="3" value="{{ quote.rate_currency|default:'' }}"></label><label>Quote origin <input name="rate_origin" form="cargo-form" maxlength="300" value="{{ quote.rate_origin|default:'' }}"></label><label>Quote destination <input name="rate_destination" form="cargo-form" maxlength="300" value="{{ quote.rate_destination|default:'' }}"></label><label>Valid from (YYYY-MM-DD) <input name="rate_valid_from" form="cargo-form" maxlength="10" value="{{ quote.rate_valid_from|default:'' }}"></label><label>Valid until (YYYY-MM-DD) <input name="rate_valid_until" form="cargo-form" maxlength="10" value="{{ quote.rate_valid_until|default:'' }}"></label><label>Shipment date (YYYY-MM-DD) <input name="rate_shipment_date" form="cargo-form" maxlength="10" value="{{ quote.rate_shipment_date|default:'' }}"></label><label>Quote / tariff source <input name="rate_source" form="cargo-form" maxlength="300" value="{{ quote.rate_source|default:'' }}"></label><label>Included charges <input name="rate_included" form="cargo-form" maxlength="300" value="{{ quote.rate_included|default:'' }}"></label><label>Excluded charges / assumptions <input name="rate_excluded" form="cargo-form" maxlength="300" value="{{ quote.rate_excluded|default:'' }}"></label><label>Rate basis <select name="rate_basis" form="cargo-form"><option value="">Choose…</option><option value="trip" {% if quote.rate_basis == 'trip' %}selected{% endif %}>Per container / trip</option><option value="tonne" {% if quote.rate_basis == 'tonne' %}selected{% endif %}>Per metric tonne</option><option value="m3" {% if quote.rate_basis == 'm3' %}selected{% endif %}>Per m³</option></select></label><label>Quoted equipment <select name="rate_container_id" form="cargo-form"><option value="">Choose…</option>{% for choice in container_choices %}<option value="{{ choice.id }}" {% if quote.rate_container_id == choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}</select></label></div><p class="subtle">Quote origin and destination must match Shipment and document references. Your submitted quote is included in the freight CSV and packing JSON. The item CSV lists cargo, not freight charges.</p></details>
     <details class="profile-card"><summary>Measured tolerance and planning clearances</summary>
@@ -152,7 +193,8 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       <p id="allocation-feedback" role="alert"></p>
     </details>
     <p class="note"><strong>Special-handling intake only.</strong> Flag temperature-controlled cargo and enter the shipper’s stated Celsius range/source when known. It stays visible in Remaining cargo on manual review hold, never placed in this dry-box plan. Blank limits mean unknown, not ambient-safe. DG references are unverified; no segregation, carrier acceptance, reefer airflow or temperature suitability is checked.</p>
-    <p class="subtle">Excel/CSV columns: item_id, name, length_mm, width_mm, height_mm, weight_kg, quantity, stackable, orientation, load_unit_type, floor_only, is_dg, un_number, imdg_class, packing_group, max_supported_load_kg, stacking_rating_source, requires_temperature_control, temperature_min_c, temperature_max_c, handling_source, dg_declaration_reference. Pallet dimensions and weight must be gross outer load-unit values including the pallet.</p>
+    <p class="subtle">Excel/CSV columns: item_id, name, length_mm, width_mm, height_mm, weight_kg, quantity, stackable, orientation, load_unit_type, floor_only, is_dg, un_number, imdg_class, packing_group, max_supported_load_kg, stacking_rating_source, requires_temperature_control, temperature_min_c, temperature_max_c, handling_source, dg_declaration_reference, hs_code. Optional HS codes are declared only and do not certify tariff classification or grant shipping permission. Pallet dimensions and weight must be gross outer load-unit values including the pallet.</p>
+    </details>
   </section>
   {% if result %}
   <aside class="panel result-sidebar" aria-labelledby="result-title">
@@ -161,6 +203,21 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       <p id="draft-result-status" role="status"></p>
       <button type="submit" form="cargo-form">Pack updated cargo</button>
     </div>
+    <section id="equipment-preview" aria-labelledby="equipment-preview-title"{% if result %} hidden data-submitted-geometry="{{ result.container.inside_mm.length }},{{ result.container.inside_mm.width }},{{ result.container.inside_mm.height }},{{ result.container.door_mm.width }},{{ result.container.door_mm.height }}" data-submitted-id="{{ selected_container_id }}"{% endif %}>
+      <h3 id="equipment-preview-title">Selected container preview</h3>
+      <div class="selected-profile-readout"><strong id="equipment-preview-name"></strong><p id="equipment-preview-size" class="subtle"></p></div>
+      <div class="scene-wrap profile-diagram">
+        <svg id="equipment-diagram" viewBox="0 0 640 280" aria-hidden="true" focusable="false" hidden>
+          <polygon id="equipment-floor" class="floor"/>
+          <polygon id="equipment-side" class="equipment-side"/>
+          <path id="equipment-edges" class="equipment-edges"/>
+          <polygon id="equipment-door" class="equipment-door"/>
+        </svg>
+        <p id="equipment-preview-empty" class="note">The selected profile drawing appears when its dimensions are available.</p>
+      </div>
+      <p class="subtle profile-diagram-caption"><span class="door-key" aria-hidden="true"></span> Outline marks the door opening. This is a geometry sketch, not loading approval.</p>
+      {% if result %}<p class="note">This sketch reflects the editor selection only, not a submitted packing result.</p>{% endif %}
+    </section>
     <div id="submitted-result">
     <div class="metrics primary-metrics">
       <div class="metric"><strong>{{ result.totals.input_count }}</strong><span>pieces requested</span></div>
@@ -201,7 +258,23 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     </div>
   </aside>
   {% else %}
-  <aside class="panel result-sidebar profile-sidebar"><h2>Loading preview</h2><div class="scene-wrap empty-preview"><svg class="scene" viewBox="0 0 420 190" role="img" aria-label="Empty isometric container preview"><path d="M110 120 210 65 320 120 220 175Z" fill="var(--floor)" stroke="var(--frame)" stroke-width="2"/><path d="M110 120V55L210 12V65M210 12 320 65V120M220 175V110L320 65M110 55 220 110 320 65" fill="none" stroke="var(--frame)" stroke-width="2"/><text x="210" y="188" text-anchor="middle" fill="var(--muted)" font-size="12">Preview appears after packing</text></svg></div><p class="subtle">This planning view does not establish loading approval, lashing, load strength, floor point loads or loading sequence.</p>{% if selected_profile.source_url %}<a href="{{ selected_profile.source_url }}" target="_blank" rel="noopener">Maersk dry-container reference</a>{% endif %}</aside>
+  <aside class="panel result-sidebar profile-sidebar" aria-labelledby="equipment-preview-title">
+    <section id="equipment-preview" aria-labelledby="equipment-preview-title"{% if result %} hidden data-submitted-geometry="{{ result.container.inside_mm.length }},{{ result.container.inside_mm.width }},{{ result.container.inside_mm.height }},{{ result.container.door_mm.width }},{{ result.container.door_mm.height }}" data-submitted-id="{{ selected_container_id }}"{% endif %}>
+      <h3 id="equipment-preview-title">Selected container preview</h3>
+      <div class="selected-profile-readout"><strong id="equipment-preview-name"></strong><p id="equipment-preview-size" class="subtle"></p></div>
+      <div class="scene-wrap profile-diagram">
+        <svg id="equipment-diagram" viewBox="0 0 640 280" aria-hidden="true" focusable="false" hidden>
+          <polygon id="equipment-floor" class="floor"/>
+          <polygon id="equipment-side" class="equipment-side"/>
+          <path id="equipment-edges" class="equipment-edges"/>
+          <polygon id="equipment-door" class="equipment-door"/>
+        </svg>
+        <p id="equipment-preview-empty" class="note">The selected profile drawing appears when its dimensions are available.</p>
+      </div>
+      <p class="subtle profile-diagram-caption"><span class="door-key" aria-hidden="true"></span> Outline marks the door opening. This is a geometry sketch, not loading approval.</p>
+      {% if result %}<p class="note">This sketch reflects the editor selection only, not a submitted packing result.</p>{% endif %}
+    </section>
+  </aside>
   {% endif %}
   </div>
   {% if result %}
@@ -283,6 +356,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       <label>Stated maximum °C <input data-field="temperature_max_c" aria-label="Stated maximum temperature Celsius" inputmode="decimal" placeholder="Unknown"></label>
       <label>Handling source <input data-field="handling_source" aria-label="Special handling instruction source" maxlength="200" placeholder="Unknown"></label>
       <label>DG declaration reference <input data-field="dg_declaration_reference" aria-label="DG declaration reference (unverified)" maxlength="200" placeholder="Unknown"></label>
+      <label>HS code (optional; declared only) <input data-field="hs_code" aria-label="HS code (6 digits, optional)" type="text" inputmode="numeric" placeholder="6 digits"><span class="subtle">Customs classification only. Not verified and not permission to ship.</span></label>
     </div></details></td>
   <td data-label="Row actions"><button type="button" class="secondary remove-row" aria-label="Remove cargo row">Remove</button></td>
 </tr></template>
@@ -290,7 +364,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   const rowBody=document.getElementById('cargo-rows'), rowTemplate=document.getElementById('cargo-row-template');
   const source=document.getElementById('cargo-csv'), csvEditor=document.getElementById('csv-editor'), sourceMode=document.getElementById('source-mode');
   const manualFeedback=document.getElementById('manual-feedback'), dimensionUnit=document.getElementById('dimension-unit');
-  const columns=['item_id','name','length_mm','width_mm','height_mm','weight_kg','quantity','stackable','orientation','load_unit_type','floor_only','is_dg','un_number','imdg_class','packing_group','max_supported_load_kg','stacking_rating_source','requires_temperature_control','temperature_min_c','temperature_max_c','handling_source','dg_declaration_reference'];
+  const columns=['item_id','name','length_mm','width_mm','height_mm','weight_kg','quantity','stackable','orientation','load_unit_type','floor_only','is_dg','un_number','imdg_class','packing_group','max_supported_load_kg','stacking_rating_source','requires_temperature_control','temperature_min_c','temperature_max_c','handling_source','dg_declaration_reference','hs_code'];
   const requiredColumns=columns.slice(0,9), booleanColumns=['stackable','floor_only','is_dg','requires_temperature_control'], dimensionFields=['length_mm','width_mm','height_mm'];
   let markDraftChanged=()=>{}; // Until the submitted form values finish restoring.
   const acceptedLoadUnits=['carton_crate','palletized','drum_roll'];
@@ -361,6 +435,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
         if(shifted===null||shifted.includes('.')||BigInt(shifted)<1n) cargoError(row,field,`${prefix} Enter a positive ${entryNames[field]} in ${dimensionUnit.value} that converts to whole millimetres.`);
         v[field]=shifted;
       }
+      if(v.hs_code&&!/^[0-9]{6}$/.test(v.hs_code))cargoError(row,'hs_code',`${prefix} Enter an international HS code using exactly six digits, or leave it empty.`);
       if(!v.weight_kg)cargoError(row,'weight_kg',`${prefix} Gross weight in kilograms is required.`);
       const grams=shiftDecimal(v.weight_kg,3);
       if(grams===null||grams.includes('.')||BigInt(grams)<0n)cargoError(row,'weight_kg',`${prefix} Enter weight in kilograms with up to three decimal places.`);
@@ -413,7 +488,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       }
       rows.shift();
     } else {
-      if(![9,15,17,22].includes(rows[0].length))throw new Error('Without a header, paste 9 columns in the order shown, or 15, 17 or 22 in template order.');
+      if(![9,15,17,22,23].includes(rows[0].length))throw new Error('Without a header, paste 9 columns in the order shown, or 15, 17, 22 or 23 in template order.');
       headers=columns.slice(0,rows[0].length);
     }
     if(!rows.length)throw new Error('The header is valid, but there are no cargo rows below it.');
@@ -430,6 +505,8 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       const label=`Pasted row ${i+(namedHeader?2:1)}:`;
       if(row.length!==headers.length)throw new Error(`${label} expected ${headers.length} tab-separated columns. Keep empty optional cells.`);
       const values=Object.fromEntries(headers.map((key,k)=>[key,row[k]]));
+      if(values.hs_code?.trim()&&!/^[0-9]{6}$/.test(values.hs_code.trim()))throw new Error(`${label} HS code must have exactly six digits, or be blank.`);
+      if(values.hs_code!==undefined)values.hs_code=values.hs_code.trim();
       for(const key of booleanColumns){
         if(!Object.hasOwn(values,key))continue;
         values[key]=values[key].trim().toLowerCase();
@@ -501,12 +578,12 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     document.querySelectorAll('[data-dimension-heading]').forEach(label=>{label.textContent=`${label.dataset.dimensionHeading} (${newUnit})`;});
     labelCargoRows();
   }
-  dimensionUnit.addEventListener('change',event=>{try{setDimensionUnit(event.target.value);manualFeedback.hidden=true;}catch(error){dimensionUnit.value=dimensionUnit.dataset.previous||'mm';manualFeedback.textContent=error.message;manualFeedback.hidden=false;}});
+  dimensionUnit.addEventListener('change',event=>{try{setDimensionUnit(event.target.value);renderEquipmentPreview();manualFeedback.hidden=true;}catch(error){dimensionUnit.value=dimensionUnit.dataset.previous||'mm';manualFeedback.textContent=error.message;manualFeedback.hidden=false;}});
   dimensionUnit.dataset.previous='mm';
   const containerSelector=document.getElementById('container-selector'), customPanel=document.getElementById('custom-profile'), customJson=document.getElementById('custom-profile-json');
   function updateProfileChoice(){const custom=containerSelector.value==='custom_dry';customPanel.hidden=!custom;const option=containerSelector.selectedOptions[0];document.getElementById('profile-summary').textContent=option.dataset.summary||'Use the actual equipment plate or carrier specification for operational values.';}
-  containerSelector.addEventListener('change',()=>{updateProfileChoice();if(customPanel.hidden&&invalidCargoInput&&customPanel.contains(invalidCargoInput))clearCargoError();});updateProfileChoice();
-  for(const type of ['input','change'])customPanel.addEventListener(type,event=>{if(event.target===invalidCargoInput)clearCargoError();});
+  containerSelector.addEventListener('change',()=>{updateProfileChoice();renderEquipmentPreview();if(customPanel.hidden&&invalidCargoInput&&customPanel.contains(invalidCargoInput))clearCargoError();});updateProfileChoice();
+  for(const type of ['input','change'])customPanel.addEventListener(type,event=>{if(event.target===invalidCargoInput)clearCargoError();renderEquipmentPreview();});
   function profileError(id,message){throw Object.assign(new Error(message),{cargoInput:document.getElementById(id)});}
   function customDimension(id,label){
     const shifted=shiftDecimal(document.getElementById(id).value,{mm:0,cm:1,m:3}[dimensionUnit.value]);
@@ -514,9 +591,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       profileError(id,`${label} must convert exactly to a whole millimetre within the supported range.`);
     return Number(shifted);
   }
-  function customProfileSnapshot(){
-    const name=document.getElementById('custom-name').value.trim();
-    if(!name||name.length>120)profileError('custom-name','Enter a custom profile name of at most 120 characters.');
+  function customProfileGeometry(){
     const inside_mm={
       length:customDimension('custom-inside-length','Inside length'),
       width:customDimension('custom-inside-width','Inside width'),
@@ -525,6 +600,12 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     const door_mm={width:customDimension('custom-door-width','Door width'),height:customDimension('custom-door-height','Door height')};
     if(door_mm.width>inside_mm.width)profileError('custom-door-width','Door width cannot exceed the inside width.');
     if(door_mm.height>inside_mm.height)profileError('custom-door-height','Door height cannot exceed the inside height.');
+    return {inside_mm,door_mm};
+  }
+  function customProfileSnapshot(){
+    const name=document.getElementById('custom-name').value.trim();
+    if(!name||name.length>120)profileError('custom-name','Enter a custom profile name of at most 120 characters.');
+    const {inside_mm,door_mm}=customProfileGeometry();
     const grams=shiftDecimal(document.getElementById('custom-payload').value,3);
     if(grams===null||grams.includes('.')||BigInt(grams)<1n||BigInt(grams)>1000000000n)
       profileError('custom-payload','Maximum payload must be positive kg to 0.001 precision, up to 1,000,000 kg.');
@@ -540,6 +621,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     if(invalidCargoInput){
       invalidCargoInput.setAttribute('aria-invalid','true');
       invalidCargoInput.setAttribute('aria-describedby',manualFeedback.id);
+      revealEditorDetails(invalidCargoInput);
       invalidCargoInput.focus();
     }else manualFeedback.focus();
   }});
@@ -611,6 +693,81 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
 
   {% include "optimization/submitted_result.js" %}
   {% if not sample_mode %}{% include "optimization/planner_draft.js" %}{% endif %}
+  // Keep draft geometry visually separate from submitted placements and never infer dimensions for unsupported profiles.
+  function renderEquipmentPreview(){
+    const panel=document.getElementById('equipment-preview');
+    const option=containerSelector.selectedOptions[0];
+    if(!panel||!option)return;
+    const custom=option.value==='custom_dry';
+    let values;
+    if(custom){
+      try{
+        const {inside_mm,door_mm}=customProfileGeometry();
+        values=[inside_mm.length,inside_mm.width,inside_mm.height,door_mm.width,door_mm.height];
+      }catch(_){}
+    }else{
+      values=['insideLength','insideWidth','insideHeight','doorWidth','doorHeight'].map(key=>Number(option.dataset[key]));
+    }
+    const [l,w,h,dw,dh]=values||[];
+    const valid=values?.every(n=>Number.isInteger(n)&&n>0) && dw<=w && dh<=h;
+    panel.hidden=Boolean(!document.getElementById("submitted-result")?.hidden && valid && panel.dataset.submittedId===option.value && panel.dataset.submittedGeometry===values.join(','));
+    const diagram=document.getElementById('equipment-diagram');
+    const empty=document.getElementById('equipment-preview-empty');
+    diagram.toggleAttribute('hidden',!valid);
+    empty.hidden=Boolean(valid);
+    document.getElementById('equipment-preview-name').textContent=option.textContent.trim();
+    document.getElementById('equipment-preview-size').textContent=valid
+      ? `Inside ${l} × ${w} × ${h} mm · Door ${dw} × ${dh} mm`
+      : 'Enter valid inside dimensions and door opening to draw this custom box.';
+    if(!valid)return;
+    // One common scale for published examples. For measured boxes, fit all three real proportions to the viewport.
+    const corners=[[0,0,0],[l,0,0],[l,w,0],[0,w,0],[0,0,h],[l,0,h],[l,w,h],[0,w,h]];
+    const project=(x,y,z)=>[.88*x+.49*y,-.16*x+.43*y-.88*z];
+    const raw=corners.map(c=>project(...c)), xs=raw.map(p=>p[0]),ys=raw.map(p=>p[1]);
+    const minX=Math.min(...xs),minY=Math.min(...ys),spanX=Math.max(...xs)-minX,spanY=Math.max(...ys)-minY;
+    const fitScale=Math.min(580/spanX,220/spanY);
+    const scale=custom?fitScale:Math.min(fitScale,.039);
+    const point=(x,y,z)=>{
+      const [a,b]=project(x,y,z);
+      return [(a-minX)*scale+(640-spanX*scale)/2,(b-minY)*scale+(280-spanY*scale)/2].map(n=>n.toFixed(2)).join(',');
+    };
+    const p=corners.map(c=>point(...c));
+    document.getElementById('equipment-floor').setAttribute('points',[p[0],p[1],p[2],p[3]].join(' '));
+    document.getElementById('equipment-side').setAttribute('points',[p[3],p[2],p[6],p[7]].join(' '));
+    document.getElementById('equipment-edges').setAttribute('d',`M${p[0]} L${p[4]} L${p[5]} L${p[6]} L${p[7]} L${p[4]} M${p[5]} L${p[1]} M${p[2]} L${p[6]} M${p[3]} L${p[7]}`);
+    const y0=(w-dw)/2,y1=y0+dw;
+    document.getElementById('equipment-door').setAttribute('points',[point(l,y0,0),point(l,y1,0),point(l,y1,dh),point(l,y0,dh)].join(' '));
+  }
+  function revealEditorDetails(node){
+    for(let item=node.parentElement;item;item=item.parentElement){
+      if(item.tagName==='DETAILS')item.open=true;
+    }
+  }
+  const cargoForm=document.getElementById('cargo-form');
+  const formSettings=[...document.querySelectorAll('#editor-options input,#editor-options select')];
+  for(const input of formSettings)input.addEventListener('invalid',()=>revealEditorDetails(input));
+  function revealSettingsIssue(node){
+    if(!node.textContent.trim())return;
+    revealEditorDetails(node);
+  }
+  for(const node of [document.getElementById('allowance-feedback'),document.getElementById('allocation-feedback')]){
+    const issues=new MutationObserver(()=>revealSettingsIssue(node));
+    issues.observe(node,{childList:true,characterData:true,subtree:true});
+    revealSettingsIssue(node);
+  }
+  cargoForm.addEventListener('submit',()=>{
+    if(!manualFeedback.hidden)return;
+    const issue=[document.getElementById('allowance-feedback'),document.getElementById('allocation-feedback')].find(node=>node.textContent.trim());
+    if(issue){
+      revealSettingsIssue(issue);
+      issue.tabIndex=-1;
+      issue.focus();
+    }
+  });
+  const renderedPackingSnapshot=document.getElementById('submitted-result');
+  if(renderedPackingSnapshot)new MutationObserver(renderEquipmentPreview)
+    .observe(renderedPackingSnapshot,{attributes:true,attributeFilter:['hidden']});
+  renderEquipmentPreview();
   if(packingErrors)packingErrors.focus();
   document.querySelectorAll('[data-result-jump]').forEach(link=>link.addEventListener('click',event=>{
     const target=document.getElementById(link.hash.slice(1));

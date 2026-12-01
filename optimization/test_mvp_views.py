@@ -23,7 +23,9 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertContains(response, "20 ft standard dry")
         self.assertContains(response, "40 ft high-cube dry")
         self.assertContains(response, "Custom measured dry closed box")
-        self.assertContains(response, "Browse other equipment families")
+        self.assertContains(response, "Browse equipment reference")
+        self.assertContains(response, "Selected container preview")
+        self.assertContains(response, "HS code (6 digits, optional)")
         self.assertContains(response, "Shipment reference")
         self.assertContains(response, "Dangerous goods")
         self.assertContains(response, "Floor only")
@@ -35,7 +37,7 @@ class CargoMvpViewTests(SimpleTestCase):
         self.assertNotContains(response, 'id="vessel-search-form"')
         self.assertContains(response, 'id="ship-directory-form"')
         self.assertContains(response, 'id="external-vessel-form"')
-        self.assertContains(response, "Preview appears after packing")
+        self.assertContains(response, "The selected profile drawing appears when its dimensions are available.")
 
     def test_samples_use_isolated_noopener_workspaces(self):
         url = reverse("upload")

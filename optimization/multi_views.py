@@ -177,7 +177,7 @@ def _export(request, kind):
                       'equipment_json', 'planning_envelope_json', 'allowances_json', 'planning_notice',
                       'floor_concentrated_load_check', 'forklift_axle_load_check', 'unverified_checks_notice',
                       'special_handling_review_notice', 'whole_container_estimate', 'cost_currency', 'cost_status',
-                      'quote_json', 'pricing_notice', *single.SHIPMENT_FIELDS, *MULTI_CSV_PLANNING_FIELDS, 'loading_path_notice']
+                      'quote_json', 'pricing_notice', *single.SHIPMENT_FIELDS, 'hs_code', *MULTI_CSV_PLANNING_FIELDS, 'loading_path_notice']
             out = io.StringIO(newline='')
             writer = csv.DictWriter(out, fieldnames=fields, extrasaction='ignore')
             writer.writeheader()
