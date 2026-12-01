@@ -97,7 +97,7 @@ class LoadingPathTests(SimpleTestCase):
         ), max_containers='1')
         page = self.client.post('/multi/', data)
         self.assertContains(page, 'No suggested order. No preview: this load contains stacked cargo.')
-        self.assertContains(page, 'See why the first container has no suggested order')
+        self.assertContains(page, 'Why no loading preview? · Container 1')
         self.assertNotContains(page, 'Open loading preview')
         self.assertNotContains(page, 'Paths are checked in a simplified model')
         self.assertNotContains(page, 'Play checked loading paths')

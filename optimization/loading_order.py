@@ -96,7 +96,7 @@ def loading_order(load, *, check_limit=MAX_COLLISION_CHECKS):
                 others = [r for k, (_, r) in parked.items() if k != ident]
                 points = _route(box, others, length, door_lo, door_lo+dw, dh, budget)
                 if points:
-                    removed.append(dict(item_id=ident, dx=box['dx'], dy=box['dy'], waypoints=points))
+                    removed.append(dict(item_id=ident, name=box.get('name', ''), dx=box['dx'], dy=box['dy'], waypoints=points))
                     del parked[ident]
                     break
             else:

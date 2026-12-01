@@ -14,7 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .loading_order import loading_order
-from .packing import CONTAINERS, CSV_HEADERS, OPTIONAL_CSV_HEADERS, parse_csv
+from .packing import CONTAINERS, CSV_HEADERS, OPTIONAL_CSV_HEADERS, CsvValidationError, parse_csv
 from .pricing import RATE_FIELDS, quote_fields, estimate
 from . import mvp_views as single
 
@@ -380,7 +380,7 @@ def _plan(data, *, fetch_ecb=True):
     custom = single._custom_profile_data(data, container_id)
     source = data.get('cargo_csv', '')
     if single._source_too_large(source):
-        raise ValueError('CSV is too large. Keep uploads under 256 KiB.')
+        raise LaneInputError('CSV is too large. Keep uploads under 256 KiB.', 'multi-copy-csv')
     items = parse_csv(source)
     shipment, quote = single._shipment_data(data), quote_fields(data)
     allowances = single._allowances_data(data)
@@ -561,6 +561,10 @@ def index(request):
             context['error'] = str(exc)
             if isinstance(exc,LaneInputError):
                 context['error_field'] = exc.field
+            elif isinstance(exc,CsvValidationError):
+                context['error_field'] = 'multi-copy-csv'
+                context['cargo_csv_errors'] = exc.errors
+                context['cargo_csv_truncated'] = exc.truncated
             status = 400
         finally:
             single._COMPUTE_SLOT.release()

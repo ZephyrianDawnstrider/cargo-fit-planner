@@ -21,7 +21,7 @@ function setup(reduced) {
                      '[data-controls]','script[type="application/json"]']) elements.set(sel, new Element());
   elements.get('script[type="application/json"]').textContent = JSON.stringify({
     length: 200, width: 100, door_lo: 25, door_hi: 75, steps: [
-      {item_id:'Deep', number:1, dx:30,dy:20,waypoints:[[200,25],[10,25],[10,0]]},
+      {item_id:'Deep', name:'Demo crate', number:1, dx:30,dy:20,waypoints:[[200,25],[10,25],[10,0]]},
       {item_id:'Near', number:2, dx:30,dy:20,waypoints:[[200,50],[160,50]]}
     ]
   });
@@ -48,6 +48,7 @@ function setup(reduced) {
 const p=setup(false);
 assert.equal(p.e('controls').hidden,false);
 p.e('next').click();
+assert.equal(p.e('progress').textContent,'Moving step 1 of 2: Demo crate (Deep).');
 p.frame(1);
 assert.equal(p.e('next').getAttribute('aria-disabled'),'true');
 p.e('next').click(); // Ignored without disabling or blurring the control.
@@ -58,6 +59,7 @@ const pausedAt=p.units[0].attrs.transform;
 assert.notEqual(pausedAt,'translate(200 25)');
 assert.notEqual(pausedAt,'translate(10 0)');
 p.e('pause').click();
+assert.match(p.e('progress').textContent,/Demo crate \(Deep\) in motion/);
 p.frame(4);
 assert.equal(p.units[0].attrs.transform,pausedAt);
 p.e('next').click();

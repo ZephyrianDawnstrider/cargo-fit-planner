@@ -42,6 +42,7 @@
       reset.setAttribute("aria-disabled", String(empty));
     };
     const label = message => { status.textContent = message; };
+    const item = step => step.name ? `${step.name} (${step.item_id})` : step.item_id;
     const move = (x, y) => active.el.setAttribute("transform", `translate(${x} ${y})`);
     const finish = () => {
       move(...active.step.waypoints.at(-1));
@@ -49,7 +50,7 @@
       active = null;
       lastTime = null;
       done++;
-      label(`Step ${done} of ${data.steps.length}: ${step.item_id} placed.`);
+      label(`Step ${done} of ${data.steps.length}: ${item(step)} placed.`);
     };
     const start = () => {
       const step = data.steps[done], el = svgEl("g", {});
@@ -72,7 +73,11 @@
       raf = null;
       if (mode === "idle" || mode === "paused") return;
       if (done === data.steps.length) { mode = "idle"; update(); return; }
-      if (!active) start();
+      if (!active) {
+        start();
+        const moving = `Moving step ${done + 1} of ${data.steps.length}: ${item(active.step)}.`;
+        if (status.textContent !== moving) label(moving);
+      }
       const dt = lastTime === null ? 0 : Math.min(45, time - lastTime);
       lastTime = time;
       const {total, lengths, step} = active;
@@ -98,6 +103,7 @@
     const go = value => {
       mode = value;
       lastTime = null;
+      label(`Moving step ${done + 1} of ${data.steps.length}: ${item(data.steps[done])}.`);
       update();
       if (raf === null) raf = requestAnimationFrame(tick);
     };
@@ -115,7 +121,7 @@
     pause.addEventListener("click", () => {
       if (pause.getAttribute("aria-disabled") === "true") return;
       if (raf !== null) cancelAnimationFrame(raf);
-      raf = null; mode = "paused"; label(`Paused after ${done} of ${data.steps.length} steps.`); update();
+      raf = null; mode = "paused"; label(`Paused after ${done} of ${data.steps.length} steps${active ? ` · ${item(active.step)} in motion` : ""}.`); update();
     });
     reset.addEventListener("click", () => {
       if (reset.getAttribute("aria-disabled") === "true") return;

@@ -28,6 +28,12 @@ class MultiViewsTests(SimpleTestCase):
         self.assertContains(page, '>Try the loading demo</a>')
         self.assertContains(page, 'name="cargo_csv"')
         self.assertNotContains(page, 'class="demo-cargo"')
+        first_form = page.content.decode().split('id="multi-plan-form"',1)[1].split('</form>',1)[0]
+        self.assertEqual(first_form.count('type="submit"'), 1)
+        own_flow = ('Shipment mode', 'id="multi-copy-csv"', 'id="plan-containers"',
+                    'Try a loading demo or freight example', 'Equipment settings (optional)')
+        self.assertEqual([first_form.index(part) for part in own_flow],
+                         sorted(first_form.index(part) for part in own_flow))
         r=self.client.post('/multi/',self.data())
         self.assertEqual(r.status_code,200,r.content)
         for text in ('Container 1','Container 2','1</strong>units remaining','container_limit_reached',
@@ -46,10 +52,14 @@ class MultiViewsTests(SimpleTestCase):
         demo = self.client.get('/multi/?demo=loading')
         self.assertContains(demo, '<details class="demo-cargo"><summary>View or edit demo cargo and settings</summary>')
         self.assertContains(demo, '<button type="submit" autofocus>Plan the demo</button>')
+        self.assertEqual(demo.content.decode().split('id="multi-plan-form"',1)[1].split('</form>',1)[0].count('type="submit"'), 1)
         preview = self.client.post('/multi/', demo.context['snapshot'])
         self.assertContains(preview, '10</strong>units placed')
         self.assertContains(preview, '2</strong>containers found')
-        self.assertContains(preview, 'href="#loading-order-1">Open loading preview</a>')
+        for n in (1, 2):
+            label = f'href="#loading-order-{n}">Open loading preview · Container {n}</a>'
+            self.assertContains(preview, label)
+            self.assertLess(preview.content.decode().index(label), preview.content.decode().index('Why planning stopped:'))
         self.assertContains(preview, 'id="loading-order-1" tabindex="-1"')
         self.assertContains(preview, 'Floor concentrated loads: UNVERIFIED')
         self.assertNotContains(preview, 'class="demo-cargo"')
@@ -58,6 +68,17 @@ class MultiViewsTests(SimpleTestCase):
         self.assertContains(failed, 'role="alert"', status_code=400)
         self.assertContains(failed, 'name="cargo_csv"', status_code=400)
         self.assertNotContains(failed, 'class="demo-cargo"', status_code=400)
+
+    def test_csv_validation_preserves_draft_and_offers_focused_fix_and_details(self):
+        data = {**self.data(), 'cargo_csv': 'id,wrong,weight\nA,Test,10'}
+        failed = self.client.post('/multi/', data)
+        self.assertContains(failed, 'href="#multi-copy-csv">Fix cargo CSV</a>', status_code=400)
+        self.assertContains(failed, 'aria-invalid="true"', status_code=400)
+        self.assertContains(failed, 'CSV error details (12)', status_code=400)
+        self.assertContains(failed, '<code>weight</code>: unexpected column', status_code=400)
+        self.assertContains(failed, data['cargo_csv'], status_code=400)
+        unrelated = self.client.post('/multi/', {**self.data(), 'max_containers': '8'})
+        self.assertNotContains(unrelated, 'Fix cargo CSV', status_code=400)
 
     def test_export_and_preview_are_in_the_submitted_snapshot_not_a_failed_repack(self):
         data = self.data()
