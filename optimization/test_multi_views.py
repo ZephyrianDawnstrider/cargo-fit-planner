@@ -22,6 +22,39 @@ class MultiViewsTests(SimpleTestCase):
             rate_valid_from='2026-01-01',rate_valid_until='2026-12-31',rate_shipment_date='2026-11-17',
             rate_source='Synthetic fixture',rate_included='Fixture charge',rate_excluded='Tax excluded')
 
+    def test_partial_plan_labels_status_csv_and_keeps_holds_out_of_replanning(self):
+        manifest = (
+            'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation,'
+            'requires_temperature_control,temperature_min_c,temperature_max_c,handling_source\n'
+            'PAL,Machine parts pallet,1200,1000,950,480,4,false,yaw,false,,,\n'
+            'CR,Long tooling crate,6300,1300,1100,1750,1,false,fixed,false,,,\n'
+            'COLD,Chilled samples,800,600,800,150,1,false,fixed,true,2,8,Shipper handling note\n'
+        )
+        data = {'cargo_csv':manifest, 'container_id':'20std', 'max_containers':'1'}
+        page = self.client.post('/multi/',data)
+        for copy in ('Partial packing plan.', 'Review the 2 remaining units and next steps.',
+                     'Export all items and packing statuses CSV', 'Inside length: needs 6300 mm, limit 5896 mm',
+                     'compare equipment with the required inside and door clearances',
+                     'Paths are checked in a simplified model, not verified for actual loading.',
+                     'Floor concentrated loads: UNVERIFIED'):
+            self.assertContains(page,copy)
+        self.assertNotContains(page,'Export assigned items CSV')
+        result = page.context['result']
+        self.assertEqual(result['loads'][0]['loading_preview']['status'],'checked')
+        self.assertEqual(len(result['loads'][0]['loading_preview']['steps']),4)
+        inputs = page.context['snapshot']
+        all_rows = list(csv.DictReader(io.StringIO(
+            self.client.post('/multi/export/csv/',inputs).content.decode())))
+        self.assertEqual(len(all_rows),6)
+        self.assertEqual([(row['item_id'],row['reason']) for row in all_rows if row['status']=='unplaced'],
+                         [('CR-001','door_or_container_dimensions'),('COLD-001','temperature_control_manual_hold')])
+        remaining_rows = list(csv.DictReader(io.StringIO(
+            self.client.post('/multi/export/csv/',{**inputs,'remaining_only':'yes'}).content.decode())))
+        self.assertEqual([row['item_id'] for row in remaining_rows],['CR'])
+        complete = self.client.post('/multi/',{**data,'cargo_csv':''.join(manifest.splitlines(keepends=True)[:2])})
+        self.assertContains(complete,'Export assigned items CSV')
+        self.assertNotContains(complete,'Partial packing plan.')
+
     def test_scoped_quote_controls_are_optional_and_server_feedback_opens_section(self):
         page = self.client.get('/multi/')
         self.assertContains(page, 'id="scoped-quote"><summary>')
