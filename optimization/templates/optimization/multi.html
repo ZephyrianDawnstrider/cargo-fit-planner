@@ -35,7 +35,7 @@
 </fieldset>
 <div class="cargo-entry">
 <h3>Add cargo</h3>
-<p class="muted" id="cargo-csv-hint">Paste CSV with whole millimetres and kilograms. <a href="{% url 'cargo-template' %}">Download the cargo template</a>.</p>
+<p class="muted" id="cargo-csv-hint">Paste CSV with whole millimetres and kilograms. <a href="{% url 'cargo-template' %}">Download the cargo template</a>.{% if not loading_demo and snapshot.lane_example != 'yes' %} No CSV? <a href="{% url 'upload' %}?restore=single" data-preserve-multi-draft>Enter item rows in the single-container planner</a>, then choose Copy to multi-container planner.{% endif %}</p>
 <p class="muted" id="planner-draft-feedback" role="status"></p>
 <label>Cargo CSV<textarea name="cargo_csv" id="multi-copy-csv" rows="5" required spellcheck="false" aria-describedby="cargo-csv-hint{% if error_field == 'multi-copy-csv' %} multi-plan-error{% endif %}"{% if error_field == 'multi-copy-csv' %} aria-invalid="true"{% endif %}>{{ snapshot.cargo_csv }}</textarea></label>
 {% if not loading_demo %}
@@ -55,7 +55,7 @@
 {% endif %}
 <details><summary>Cargo format, limits and draft details</summary>
 <p class="muted">You can copy item rows from the single-container planner. Use the outside dimensions and total weight of each box, crate or loaded pallet, including packaging. To place cargo above an item, mark it stackable and provide a positive maximum supported weight and the rating source. Limits: 256 KiB, 100 rows and 100 individual items.</p>
-<p class="muted">Cargo, equipment choice, container limit and the packing trial setting stay in this tab when you switch planners. Measured profiles, allowances, shipment details and quotes are not saved for return. Drafts are not saved to an application database or sent to a tracking provider.</p></details>
+<p class="muted">Cargo, shipment mode (Road, Sea or Both), equipment choice, container limit and the packing trial setting stay in this tab when you switch planners. Measured profiles, allowances, shipment details and quotes are not saved for return. Drafts are not saved to an application database or sent to a tracking provider.</p></details>
 </div>
 <details{% if snapshot.container_id != 'auto' or has_measured %} open{% endif %}><summary>Equipment settings (optional)</summary>
 <div class="grid"><label>Equipment mode<select name="container_id"><option value="auto" {% if snapshot.container_id == 'auto' %}selected{% endif %}>Automatic mix (recommended)</option>{% for p in profiles %}<option value="{{ p.id }}" {% if snapshot.container_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="custom_dry" {% if snapshot.container_id == 'custom_dry' %}selected{% endif %}>Custom measured closed dry box · unverified</option></select></label>

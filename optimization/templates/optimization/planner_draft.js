@@ -73,11 +73,13 @@
   const target = document.getElementById('multi-copy-csv');
   const feedback = document.getElementById('planner-draft-feedback');
   if (!target || !feedback) return;
-  const returnLink = document.querySelector('[data-preserve-multi-draft]');
+  const returnLinks = document.querySelectorAll('[data-preserve-multi-draft]');
   const fields = document.getElementById('multi-plan-form')?.elements;
   const equipment = fields?.namedItem('container_id');
   const maxContainers = fields?.namedItem('max_containers');
   const watcher = fields?.namedItem('packing_watch');
+  const shipmentMode = fields?.namedItem('mix_cost_scope');
+  const validShipmentMode = value => ['road','sea','both'].includes(value);
   function readMultiDraft() {
     const raw = read(multiKey);
     if (raw !== null) {
@@ -94,14 +96,17 @@
     if (maxContainers && typeof saved.maxContainers === 'string' &&
         (saved.maxContainers === '' || Number.isFinite(Number(saved.maxContainers)))) maxContainers.value = saved.maxContainers;
     if (watcher && typeof saved.watch === 'boolean') watcher.checked = saved.watch;
+    // The lane UI reads the restored radio group when its script starts below this one.
+    if (shipmentMode && validShipmentMode(saved.shipmentMode)) shipmentMode.value = saved.shipmentMode;
   }
-  if (returnLink && params.get('demo') !== 'loading') {
+  if (params.get('demo') !== 'loading') for (const returnLink of returnLinks) {
     returnLink.addEventListener('click', event => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       try {
         if (byteLength(target.value) > maxBytes) throw new Error('This cargo list is too large to carry between planners.');
         write(multiKey, JSON.stringify({manifest:target.value, containerId:equipment?.value,
-          maxContainers:maxContainers?.value, watch:watcher?.checked}), maxBytes * 6 + 1024);
+          maxContainers:maxContainers?.value, watch:watcher?.checked,
+          shipmentMode:validShipmentMode(shipmentMode?.value) ? shipmentMode.value : undefined}), maxBytes * 6 + 1024);
       }
       catch (error) { event.preventDefault(); feedback.textContent = error.message; }
     });

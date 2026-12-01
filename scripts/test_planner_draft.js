@@ -18,6 +18,9 @@ function page(storage, search, {single=false, result=false, blocked=false, confi
     container_id:{...control('20std'), options:[{value:'20std'},{value:'40hc'}]},
     max_containers:control('2'),
     packing_watch:{...control(),checked:false},
+    mix_cost_scope:control('road'),
+    road_delivery:control('PRIVATE DESTINATION'),
+    lane_price:control('PRIVATE COST'),
     shipment_reference:control('PRIVATE REFERENCE'),
     quote_amount:control('PRIVATE QUOTE'),
     custom_profile_json:control('PRIVATE PROFILE'),
@@ -112,16 +115,21 @@ test('multi round trip restores only allowlisted options alongside its own manif
   multi.fields.container_id.value='40hc';
   multi.fields.max_containers.value='4';
   multi.fields.packing_watch.checked=true;
+  multi.fields.mix_cost_scope.value='both';
   multi.csv.value='item_id\\nMULTI\\n'.replaceAll('\\n','\n');
   multi.link.click({...click});
   const saved=storage.get('cargo-fit-multi-draft-v2');
   assert.doesNotMatch(saved,/PRIVATE/);
-  assert.deepEqual(JSON.parse(saved),{manifest:multi.csv.value,containerId:'40hc',maxContainers:'4',watch:true});
+  assert.deepEqual(JSON.parse(saved),{manifest:multi.csv.value,containerId:'40hc',maxContainers:'4',watch:true,shipmentMode:'both'});
   const restored=page(storage,'?restore=multi');
   assert.equal(restored.csv.value,multi.csv.value);
   assert.equal(restored.fields.container_id.value,'40hc');
   assert.equal(restored.fields.max_containers.value,'4');
   assert.equal(restored.fields.packing_watch.checked,true);
+  assert.equal(restored.fields.mix_cost_scope.value,'both');
+  assert.equal(page(storage,'?restore=multi').fields.mix_cost_scope.value,'both');
+  assert.equal(page(storage,'').fields.mix_cost_scope.value,'road');
+  assert.equal(page(storage,'?demo=loading').fields.mix_cost_scope.value,'road');
   assert.match(restored.feedback.textContent,/not saved/);
   page(storage,'',{single:true}).button.click();
   const copied=page(storage,'?from=single');
@@ -129,11 +137,16 @@ test('multi round trip restores only allowlisted options alongside its own manif
   assert.equal(copied.fields.container_id.value,'20std');
   assert.equal(copied.fields.max_containers.value,'2');
   assert.equal(copied.fields.packing_watch.checked,false);
+  assert.equal(copied.fields.mix_cost_scope.value,'road');
   const canceled=page(storage,'?from=single',{confirmReplacement:false});
   assert.equal(canceled.csv.value,multi.csv.value);
   assert.equal(canceled.fields.container_id.value,'40hc');
   assert.equal(canceled.fields.max_containers.value,'4');
   assert.equal(canceled.fields.packing_watch.checked,true);
+  assert.equal(canceled.fields.mix_cost_scope.value,'both');
+  const key='cargo-fit-multi-draft-v2';
+  storage.set(key, JSON.stringify({...JSON.parse(saved),shipmentMode:'invalid'}));
+  assert.equal(page(storage,'?restore=multi').fields.mix_cost_scope.value,'road');
 });
 
 test('a single road cap survives either route back, without copying into multi or restoring confirmation',()=>{
