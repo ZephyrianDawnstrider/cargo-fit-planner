@@ -241,3 +241,96 @@ class MultiViewsTests(SimpleTestCase):
         finally:mvp_views._COMPUTE_SLOT.release()
         self.assertEqual(self.client.post('/multi/export/json/',self.data()).status_code,200)
         self.assertTrue({'/multi/','/multi/export/json/','/multi/export/csv/','/multi/export/quotes/'}<=ComputeRateLimitMiddleware.PATHS)
+
+
+class AutomaticEquipmentTests(SimpleTestCase):
+    header = 'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n'
+
+    def profile(self, name, length):
+        return {'name':name,'inside_mm':{'length':length,'width':2350,'height':2300},
+                'door_mm':{'width':2350,'height':2250},'max_payload_kg':10000,
+                'dimensions_source':{'kind':'user_measurement','reference':'Synthetic measurement only'}}
+
+    def test_fresh_page_auto_and_mixed_result_exports(self):
+        landing = self.client.get('/multi/')
+        self.assertEqual(landing.context['snapshot']['container_id'],'auto')
+        self.assertEqual(landing.context['snapshot']['cargo_csv'],'')
+        self.assertNotContains(landing,'Equipment slot')
+        data = {'container_id':'auto', 'max_containers':'3','cargo_csv':self.header+
+                'LONG,Long,7000,2300,2000,10,1,false,fixed\nMED,Medium,5800,2300,2000,10,1,false,fixed\n'}
+        response = self.client.post('/multi/',data)
+        self.assertContains(response,'Recommended mix')
+        self.assertContains(response,'Try a different mix')
+        result = response.context['result']
+        self.assertEqual(result['totals']['placed_count'],2)
+        self.assertEqual([p['container']['id'] for p in result['loads']],['40std','20std'])
+        self.assertLessEqual(result['planning']['candidate_checks_used'],75000)
+        exported = self.client.post('/multi/export/json/',response.context['snapshot']).json()
+        self.assertEqual(exported['loads'], result['loads'])
+        rows = list(csv.DictReader(io.StringIO(self.client.post('/multi/export/csv/',data).content.decode())))
+        self.assertEqual({r['source_item_id']:r['container_id'] for r in rows},{'LONG':'40std','MED':'20std'})
+
+    def test_alternative_measured_mix_keeps_original_and_exact_leftovers(self):
+        data = {'container_id':'auto','max_containers':'3',
+                'mix_1':'40std','mix_2':'measured_2','mix_3':'measured_1',
+                'measured_equipment_json':json.dumps([self.profile('Measured 9 ft example',2700),self.profile('Measured 18 ft example',5400),self.profile('Measured 24 ft example',7300)]),
+                'cargo_csv':self.header + ('A,Long,10400,2300,2000,10,1,false,fixed\n'
+                'B,Medium,5100,2300,2000,10,1,false,fixed\nC,Small,2600,2300,2000,10,1,false,fixed\n'
+                'LEFT,Left for next job,13000,2300,2000,10,1,false,fixed\n')}
+        response = self.client.post('/multi/',data)
+        self.assertContains(response,'Original automatic plan:')
+        self.assertContains(response,'Your alternative mix')
+        result = response.context['result']
+        self.assertEqual([load['equipment_key'] for load in result['loads']],['40std','measured_2','measured_1'])
+        self.assertEqual([u['source_item_id'] for u in result['unplaced']],['LEFT'])
+        self.assertEqual(result['planning']['planned_mix'],['40std','measured_2','measured_1'])
+        self.assertLessEqual(result['planning']['candidate_checks_used'],100000)
+        self.assertEqual(self.client.post('/multi/export/json/',response.context['snapshot']).json()['loads'],result['loads'])
+        for changes in [{'mix_1':'reefer'}, {'measured_equipment_json':'[{"name":"9 ft"}]'}, {'max_containers':'2'}]:
+            self.assertEqual(self.client.post('/multi/',{**data,**changes}).status_code,400)
+
+    def test_measured_form_uses_opening_not_nominal_length(self):
+        data = {'container_id':'auto', 'max_containers':'2','mix_1':'measured_1',
+                'box_1_name':'Measured dry box', 'box_1_length':'2700','box_1_width':'2200',
+                'box_1_height':'2000','box_1_door_width':'1800','box_1_door_height':'1850',
+                'box_1_payload':'1000','box_1_reference':'Synthetic site measurement',
+                'cargo_csv':self.header+'WIDE,Wide crate,1000,1810,1000,1,1,false,fixed\n'
+                +'FIT,Fit crate,1000,1700,1000,800,1,false,fixed\n'
+                +'HEAVY,Heavy crate,300,300,300,1100,1,false,fixed\n'}
+        page = self.client.post('/multi/',data)
+        self.assertEqual(page.status_code,200)
+        result=page.context['result']
+        self.assertEqual(result['loads'][0]['container']['name'],'Measured dry box')
+        self.assertEqual([unit['source_item_id'] for unit in result['loads'][0]['placed']],['FIT'])
+        self.assertEqual({unit['source_item_id'] for unit in result['unplaced']},{'WIDE','HEAVY'})
+        self.assertEqual(result['totals']['unplaced_volume_m3'],1.837)
+        self.assertEqual(self.client.post('/multi/',{**data,'box_1_payload':''}).status_code,400)
+
+    def test_unusable_custom_profile_is_skipped_but_not_silently_used(self):
+        tiny = self.profile('Tiny measured box',100)
+        data = {'container_id':'auto', 'max_containers':'2',
+                'measured_equipment_json':json.dumps([tiny]),
+                'allowances_json':json.dumps({'wall_clearance_mm':50,'source_reference':'Synthetic clearance'}),
+                'cargo_csv':self.header+'FIT,Fit crate,100,100,100,1,1,false,fixed\n'}
+        page = self.client.post('/multi/',data)
+        self.assertContains(page,'Not tested because the current clearances leave no usable space: Tiny measured box.')
+        self.assertEqual(page.context['result']['totals']['placed_count'],1)
+        self.assertContains(self.client.post('/multi/',{**data,'mix_1':'20std'}),'Your alternative mix')
+        self.assertContains(self.client.post('/multi/',{**data,'mix_1':'measured_1'}),'Tiny measured box',status_code=400)
+
+    def test_remaining_csv_reimports_only_unassigned_non_held_units(self):
+        from .packing import parse_csv
+        header = self.header.strip()+',is_dg,hs_code\n'
+        data = {'container_id':'auto','max_containers':'1','mix_1':'20std','remaining_only':'yes',
+                'cargo_csv':header+'A,Long crate,5890,2300,2000,10,3,false,fixed,false,010121\n'
+                +'DG,Held item,100,100,100,1,1,false,fixed,true,\n'}
+        page = self.client.post('/multi/',data)
+        self.assertContains(page,'Back to original recommendation')
+        self.assertContains(page,'target="_blank" rel="noopener"')
+        self.assertEqual(page.context['result']['remaining_replan_count'],2)
+        response = self.client.post('/multi/export/csv/',data)
+        self.assertEqual(response.status_code,200)
+        self.assertIn('cargo-remaining-for-replanning.csv',response['Content-Disposition'])
+        items = parse_csv(response.content.decode())
+        self.assertEqual([(i['source_item_id'],i['hs_code'],i['length_mm'],i['weight_kg']) for i in items],
+                         [('A','010121',5890,10),('A','010121',5890,10)])

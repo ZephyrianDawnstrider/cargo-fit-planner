@@ -125,7 +125,7 @@
     if (restoring && !copying) restoreSettings(saved);
     target.dispatchEvent(new Event('input', {bubbles: true}));
     feedback.textContent = copying
-      ? 'Cargo copied from the single-container planner. Choose equipment and settings, then select Plan containers. Only the cargo list was copied.'
+      ? 'Cargo copied from the single-container planner. Select Plan containers to get an automatic plan. Only the cargo list was copied, not the road cap or other settings.'
       : 'Your multi-container draft was restored. Review measured dimensions, allowances, shipment details and quote before planning; those fields were not saved.';
   } else if (copying) {
     target.value = '';

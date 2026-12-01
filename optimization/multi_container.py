@@ -110,3 +110,98 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
         result['allowances'] = {'config': config, 'notice': 'Each load uses its own floor-only allowance preview.'}
         result['totals']['placed_envelope_volume_m3'] = sum(load['totals']['placed_envelope_volume_m3'] for load in loads)
     return result
+
+
+def pack_equipment_mix(items, catalog, schedule, *, allowances=None, budget=25000):
+    """Repack once through a measured or published dry-box inventory."""
+    original = _validate_items(items)
+    pending = original
+    loads, remaining = [], []
+    last_unresolved = {}
+    stop = 'all_eligible_cargo_placed'
+    for code in schedule:
+        if not pending:
+            break
+        if budget <= 0:
+            stop = 'candidate_budget_exhausted'
+            break
+        container_id, custom = catalog[code]
+        result = pack_multiple(pending, container_id, custom_profile=custom, max_containers=1,
+                               allowances=allowances, _max_candidate_checks=budget)
+        budget -= result['planning']['candidate_checks_used']
+        if result['loads']:
+            load = result['loads'][0]
+            number = len(loads)+1
+            load.update(load_number=number, equipment_key=code)
+            for placed in load['placed']:
+                placed['load_number'] = number
+            loads.append(load)
+        unresolved = {}
+        for item in result['unplaced']:
+            if item['reason'] in ('manual_compliance_hold','temperature_control_manual_hold'):
+                remaining.append(item)
+            else:
+                unresolved[item['item_id']] = item
+        if unresolved and not budget:
+            stop = 'candidate_budget_exhausted'
+        pending = [p for p in pending if p['item_id'] in unresolved]
+        last_unresolved = unresolved
+    if pending:
+        if stop != 'candidate_budget_exhausted':
+            stop = 'equipment_mix_exhausted'
+        for item in pending:
+            rejected = last_unresolved.get(item['item_id'], item)
+            remaining.append({**rejected, 'reason':stop})
+    elif remaining:
+        stop = 'no_retryable_cargo'
+    hold = _hold_summary(remaining)
+    placed = [p for load in loads for p in load['placed']]
+    return {
+        'container': None, 'loads': loads, 'unplaced': remaining, 'readiness': hold['readiness'],
+        'planning': {'stop_reason': stop, 'requested_container_limit': len(schedule), 'used_containers': len(loads),
+                     'candidate_checks_remaining': budget},
+        'totals': {'input_count':len(original),'placed_count':len(placed),'unplaced_count':len(remaining),
+                   **{k:v for k,v in hold.items() if k!='readiness'},
+                   'placed_weight_kg':sum(int(round(p['weight_kg']*1000)) for p in placed)/1000,
+                   'placed_volume_m3':sum(p['dx']*p['dy']*p['dz'] for p in placed)/1e9},
+    }
+
+
+def select_equipment_mix(items, catalog, *, max_containers, allowances=None, budget=75000):
+    """Compare dry-box schedules with one bounded budget, not a cost optimum."""
+    def volume(code):
+        kind, measured = catalog[code]
+        inner = _equipment(kind, measured)['inside_mm']
+        return inner['length']*inner['width']*inner['height']
+    sizes = sorted(catalog, key=lambda c:(volume(c), c))
+    schedules = [(c,)*max_containers for c in sizes]
+    if max_containers > 1 and len(sizes)>1:
+        pairs = list(zip(sizes,sizes[1:]))
+        pairs.append((sizes[0],sizes[-1]))
+        for small,big in pairs:
+            for big_count in sorted({1,max_containers-1}):
+                schedule = (big,)*big_count+(small,)*(max_containers-big_count)
+                if schedule not in schedules:
+                    schedules.append(schedule)
+    if max_containers >= 3 and len(sizes)>=3:
+        triples = list(zip(sizes,sizes[1:],sizes[2:]))
+        triples.append((sizes[0],sizes[len(sizes)//2],sizes[-1]))
+        for small,medium,big in triples:
+            schedule = (big,medium)+(small,)*(max_containers-2)
+            if schedule not in schedules:
+                schedules.append(schedule)
+    share = budget//len(schedules)
+    chosen = None
+    score = None
+    remaining = budget
+    for index, schedule in enumerate(schedules):
+        this_budget = min(2*share,remaining) if index == len(schedules)-1 else share
+        result = pack_equipment_mix(items,catalog,schedule,allowances=allowances,budget=this_budget)
+        remaining -= this_budget-result['planning'].pop('candidate_checks_remaining')
+        preference = (-result['totals']['placed_count'],len(result['loads']),
+                      sum(volume(load['equipment_key']) for load in result['loads']),index)
+        if score is None or preference < score:
+            score,chosen = preference,result
+    chosen['planning'].update(candidate_budget=budget,candidate_checks_used=budget-remaining,
+                              equipment_schedules_tested=len(schedules))
+    return chosen
