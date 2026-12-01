@@ -25,7 +25,10 @@ MEASURED_LABELS = {
     'payload':'Net cargo payload (kg)', 'reference':'Measurement or equipment reference',
 }
 MEASURED_FIELDS = tuple(f'box_{n}_{key}' for n in range(1,4) for key in MEASURED_LABELS)
-SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS)
+COST_CODES = (*CONTAINERS, 'measured_1', 'measured_2', 'measured_3')
+COST_FIELDS = tuple(f'cost_{leg}_{code}' for leg in ('road','sea') for code in COST_CODES)
+COST_SETTINGS = ('mix_currency', 'mix_cost_scope', 'mix_cost_reference')
+SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS, *COST_FIELDS, *COST_SETTINGS, 'mix_goal')
 
 
 PLANNING_STOP_TEXT = {
@@ -53,7 +56,7 @@ def _equipment_catalog(data):
     if raw and forms:
         raise ValueError('Provide measured equipment from only one source.')
     if forms:
-        profiles = []
+        profiles = {}
         for n in range(1,4):
             values = {key:data.get(f'box_{n}_{key}','').strip() for key in MEASURED_LABELS}
             if not any(values.values()):
@@ -65,9 +68,9 @@ def _equipment_catalog(data):
                 payload = float(values['payload'])
             except (ValueError, OverflowError):
                 raise ValueError(f'Measured equipment {n}: use whole millimetres and a valid cargo payload in kilograms.') from None
-            profiles.append({'name':values['name'],'inside_mm':{k:dimensions[k] for k in ('length','width','height')},
+            profiles[n] = {'name':values['name'],'inside_mm':{k:dimensions[k] for k in ('length','width','height')},
                              'door_mm':{k:dimensions[f'door_{k}'] for k in ('width','height')},
-                             'max_payload_kg':payload,'dimensions_source':{'kind':'user_measurement','reference':values['reference']}})
+                             'max_payload_kg':payload,'dimensions_source':{'kind':'user_measurement','reference':values['reference']}}
     elif raw:
         if len(raw)>8192:
             raise ValueError('Measured equipment list is too large.')
@@ -77,12 +80,45 @@ def _equipment_catalog(data):
             raise ValueError('Measured equipment must be a JSON list of complete profiles.') from None
         if not isinstance(profiles,list) or len(profiles)>3:
             raise ValueError('Enter at most three measured dry-box profiles.')
+        profiles = dict(enumerate(profiles,1))
     else:
-        profiles = []
-    for index, profile in enumerate(profiles,1):
+        profiles = {}
+    for index, profile in profiles.items():
         _equipment('custom_dry',profile)
         catalog[f'measured_{index}'] = ('custom_dry',profile)
     return catalog
+
+
+def _trip_costs(data,catalog):
+    scope = data.get('mix_cost_scope','').strip() or 'road'
+    if scope not in ('road','sea','both'):
+        raise ValueError('Select road, sea, or both for the planning cost comparison.')
+    currency = data.get('mix_currency','').strip().upper() or 'INR'
+    if not re.fullmatch(r'[A-Z]{3}',currency):
+        raise ValueError('Enter one three-letter currency for all comparison rates.')
+    reference = data.get('mix_cost_reference','').strip()
+    if len(reference)>160:
+        raise ValueError('Planning rate reference must be at most 160 characters.')
+    rates = {}
+    for leg in ('road','sea'):
+        for code in COST_CODES:
+            raw = data.get(f'cost_{leg}_{code}','').strip()
+            if not raw:
+                continue
+            if code not in catalog:
+                raise ValueError('Add the matching measured equipment profile before entering its trip cost.')
+            if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,2})?',raw):
+                raise ValueError('Enter nonnegative trip costs with at most two decimal places.')
+            rates[leg,code] = int(Decimal(raw)*100)
+    selected_legs = ('road','sea') if scope == 'both' else (scope,)
+    combined = {code:sum(rates[leg,code] for leg in selected_legs)
+                for code in catalog if all((leg,code) in rates for leg in selected_legs)}
+    return combined,currency,scope,reference,rates
+
+
+def _display_cost(metrics):
+    minor = metrics.get('trip_cost_cents')
+    return str((Decimal(minor)/100).quantize(Decimal('0.01'))) if minor is not None else None
 
 
 def _mixed_summary(result):
@@ -99,8 +135,12 @@ def _mixed_summary(result):
 
 def _select_mixed(data, items, limit, allowances):
     from .allowances import _active, _equipment, _settings, _transform
-    from .multi_container import pack_equipment_mix, select_equipment_mix
+    from .multi_container import mix_metrics, pack_equipment_mix, select_equipment_mix, TARGET_UTILIZATION, EFFICIENCY_TOLERANCE
     catalog = _equipment_catalog(data)
+    rates,currency,scope,reference,leg_rates = _trip_costs(data,catalog)
+    goal = data.get('mix_goal','').strip()
+    if goal not in ('','efficiency','fewer','cost'):
+        raise ValueError('Choose a valid comparison option.')
     requested = tuple(data.get(key,'').strip() for key in MIX_FIELDS if data.get(key,'').strip())
     if len(requested)>limit or any(code not in catalog for code in requested):
         raise ValueError('The alternative mix exceeds the container limit or includes unsupported equipment.')
@@ -120,18 +160,33 @@ def _select_mixed(data, items, limit, allowances):
         raise ValueError(f'The current clearances leave no usable envelope for: {names}. Remove that slot or edit the clearances.')
     if not usable:
         raise ValueError('The current clearances leave no usable envelope for any equipment.')
-    recommended = select_equipment_mix(items,usable,max_containers=limit,allowances=allowances)
+    recommended = select_equipment_mix(items,usable,max_containers=limit,allowances=allowances,trip_rates=rates,goal='' if requested else goal)
     if requested:
         plan = pack_equipment_mix(items,usable,requested,allowances=allowances)
         plan['planning'].update(candidate_budget=100000, candidate_checks_used=(
             recommended['planning']['candidate_checks_used']+25000-plan['planning'].pop('candidate_checks_remaining')))
-        plan['planning']['recommended'] = _mixed_summary(recommended)
+        plan['planning']['recommended'] = {**_mixed_summary(recommended), **recommended['planning']['efficiency']}
+        plan['planning']['efficiency'] = mix_metrics(plan,rates)
+        plan['planning']['comparison_options'] = recommended['planning']['comparison_options']
+        for item in plan['planning']['comparison_options']:
+            item['current'] = False
         plan['planning']['planned_mix'] = list(requested)
     else:
         plan = recommended
         plan['planning']['planned_mix'] = [load['equipment_key'] for load in plan['loads']]
-    plan['planning'].update(equipment_mode='alternative' if requested else 'automatic',
-        notice='Best of the tested dry-box schedules: most units placed, then fewer containers, then less nominal inside volume. This bounded search cannot prove an optimum, cheapest freight, or transport approval.',
+    planning = plan['planning']
+    planning['efficiency']['trip_cost'] = _display_cost(planning['efficiency'])
+    used = [load['equipment_key'] for load in plan['loads']]
+    planning['efficiency']['leg_costs'] = {
+        leg:_display_cost({'trip_cost_cents':sum(leg_rates[leg,code] for code in used)})
+        for leg in ('road','sea') if used and all((leg,code) in leg_rates for code in used)
+    }
+    for option in planning['comparison_options']:
+        option['trip_cost'] = _display_cost(option)
+    planning.update(equipment_mode='alternative' if requested else 'automatic',
+        notice='The search places as many units as it can, then looks for both volume and payload use near 95%. Consolidation must keep the same cargo and cannot move either measure more than two percentage points further from its target. If the efficient plan has a price, consolidation cannot cost more or be unpriced. These are tested dry-box options, not a guaranteed optimum or transport approval.',
+        target_pct=TARGET_UTILIZATION, consolidation_tolerance_pp=EFFICIENCY_TOLERANCE,
+        mix_pricing={'currency':currency,'scope':scope,'reference':reference,'rates_entered':bool(leg_rates)},
         available_equipment=[{'code':code,'name':_equipment(*profile)['name']} for code,profile in usable.items()],
         excluded_equipment=list(excluded.values()), mix_limit=limit)
     return plan
@@ -214,7 +269,7 @@ def _plan(data):
 
 def _context(data=None):
     snapshot = {field: '' for field in SNAPSHOT_FIELDS}
-    snapshot.update(container_id='auto', max_containers='5')
+    snapshot.update(container_id='auto', max_containers='5',mix_currency='INR',mix_cost_scope='road')
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
         snapshot.update({field: data.get(field, snapshot[field]) for field in SNAPSHOT_FIELDS})
@@ -223,7 +278,15 @@ def _context(data=None):
           'numeric':k not in ('name','reference')} for k,label in MEASURED_LABELS.items()]
         for n in range(1,4)
     ]
+    cost_inputs = [
+        {'name':CONTAINERS[code]['name'] if code in CONTAINERS else
+                snapshot.get(f'box_{code[-1]}_name') or f'Measured equipment {code[-1]}',
+         'road_key':f'cost_road_{code}', 'road':snapshot[f'cost_road_{code}'],
+         'sea_key':f'cost_sea_{code}', 'sea':snapshot[f'cost_sea_{code}']}
+        for code in COST_CODES
+    ]
     return {'snapshot': snapshot, 'profiles': CONTAINERS.values(), 'measured_forms':measured,
+            'cost_inputs':cost_inputs,'has_costs':any(snapshot[key] for key in COST_FIELDS),
             'has_measured':any(snapshot[field] for field in MEASURED_FIELDS),
             'quote_inputs': [{'key': key, 'label': label, 'limit': limit, 'value': snapshot[key]}
                              for key, (label, limit) in RATE_FIELDS.items()],
@@ -257,7 +320,7 @@ def index(request):
                     {'field': field,'selected': selected}
                     for field,selected in zip(MIX_FIELDS, planning['planned_mix']+['']*5)
                 ][:planning['mix_limit']]
-                context['mix_snapshot'] = {k:v for k,v in context['snapshot'].items() if k not in MIX_FIELDS}
+                context['mix_snapshot'] = {k:v for k,v in context['snapshot'].items() if k not in (*MIX_FIELDS,'mix_goal')}
             stop = context['result']['planning']['stop_reason']
             context['planning_stop_text'] = PLANNING_STOP_TEXT.get(stop, 'See the remaining-item reasons.')
         except (ValueError, TypeError, UnicodeError) as exc:

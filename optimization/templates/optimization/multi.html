@@ -43,6 +43,16 @@
 <p class="muted">Schema: name; inside_mm with length/width/height; door_mm with width/height; max_payload_kg; dimensions_source with kind (user_measurement, equipment_plate, or carrier_document) and reference. Use whole millimetres and gross payload kilograms. All fields are required for a custom profile.</p>
 <label>Allowance JSON (optional)<textarea name="allowances_json" rows="3" maxlength="2048" spellcheck="false">{{ snapshot.allowances_json }}</textarea></label>
 <p class="muted">Allowed keys: dimension_tolerance_mm, horizontal_gap_mm, wall_clearance_mm, roof_clearance_mm, door_clearance_mm, source_reference. Values are whole millimetres 0–100; positive values require a source. These are software bounds, not recommended physical clearances.</p></details>
+<details{% if has_costs %} open{% endif %}><summary>Compare editable road and sea costs (optional)</summary>
+<p>Enter a planning amount per used box for the same shipment and comparable charges. For road, you can enter an upper-budget estimate. Blank means unknown, not zero. These are not market rates or bookings.</p>
+<div class="grid"><label>Compare costs for<select name="mix_cost_scope">
+<option value="road"{% if snapshot.mix_cost_scope == 'road' %} selected{% endif %}>Road only</option><option value="sea"{% if snapshot.mix_cost_scope == 'sea' %} selected{% endif %}>Sea only</option><option value="both"{% if snapshot.mix_cost_scope == 'both' %} selected{% endif %}>Road + sea</option>
+</select></label><label>Currency for these estimates<input name="mix_currency" maxlength="3" value="{{ snapshot.mix_currency }}"></label>
+<label>Lane, dates and rate source<input name="mix_cost_reference" maxlength="160" value="{{ snapshot.mix_cost_reference }}"></label></div>
+<div class="scroll" tabindex="0" aria-label="Costs by equipment"><table><thead><tr><th>Equipment</th><th>Road per box</th><th>Sea per box</th></tr></thead><tbody>{% for cost in cost_inputs %}
+<tr><th scope="row">{{ cost.name }}</th><td><input name="{{ cost.road_key }}" value="{{ cost.road }}" inputmode="decimal" maxlength="15" aria-label="{{ cost.name }} road cost per box"></td><td><input name="{{ cost.sea_key }}" value="{{ cost.sea }}" inputmode="decimal" maxlength="15" aria-label="{{ cost.name }} sea cost per box"></td></tr>
+{% endfor %}</tbody></table></div>
+<p class="muted">For road + sea, both amounts are needed for every used box. This comparison is separate from the single-equipment freight quote below; the same charges are not automatically counted twice. Rates do not verify which equipment a carrier will accept.</p></details>
 <details><summary>Shipment references and optional scoped freight quote</summary><div class="grid">{% for field in shipment_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div>
 <p>No current market rate is assumed. One entered quote is applied separately to every used container, only when its equipment, route and dates match. Use equipment ID <code>20std</code>, <code>40std</code>, <code>40hc</code>; rate basis <code>trip</code>, <code>tonne</code> or <code>m3</code>. A trip rate is charged once per used container in this estimate, not once for the whole manifest. Measured custom boxes remain unpriced because quotes cannot be matched to a specific measured box.</p>
 <div class="grid">{% for field in quote_inputs %}<label>{{ field.label }}<input name="{{ field.key }}" maxlength="{{ field.limit }}" value="{{ field.value }}"></label>{% endfor %}</div></details>
@@ -78,6 +88,25 @@
 {% endif %}
 {% if result.planning.equipment_mode %}
 <p>Current equipment: {{ result.planning.current_mix.equipment }} · {{ result.planning.current_mix.volume|floatformat:2 }} m³ nominal inside volume. Remaining cargo: {{ result.totals.unplaced_volume_m3|floatformat:3 }} m³ of item volume, including any manual holds.</p>
+{% with eff=result.planning.efficiency price=result.planning.mix_pricing %}
+{% if eff.volume_pct != None %}
+<p><strong>Space used: {{ eff.volume_pct|floatformat:1 }}% · Payload used: {{ eff.payload_pct|floatformat:1 }}%</strong> · target {{ result.planning.target_pct|floatformat:0 }}% each. Space uses nominal inside volume; payload uses the equipment cargo ratings, not road or axle approval.</p>
+{% endif %}
+{% if eff.trip_cost != None %}
+<p><strong>Entered {% if price.scope == 'both' %}road + sea{% else %}{{ price.scope }}{% endif %} estimate: {{ price.currency }} {{ eff.trip_cost }}</strong> for used boxes only.{% if price.reference %} {{ price.reference }}.{% endif %}</p>
+{% elif price.rates_entered %}<p>Estimate incomplete. At least one used box is missing a rate for the selected leg(s).</p>{% endif %}
+{% if price.scope == 'both' and eff.leg_costs %}<p class="muted">Road subtotal: {% if eff.leg_costs.road != None %}{{ price.currency }} {{ eff.leg_costs.road }}{% else %}unknown{% endif %} · Sea subtotal: {% if eff.leg_costs.sea != None %}{{ price.currency }} {{ eff.leg_costs.sea }}{% else %}unknown{% endif %}.</p>{% endif %}
+{% endwith %}
+{% if result.planning.comparison_options %}
+<details open><summary>Efficiency and cost comparison</summary>
+<p class="muted">These options pack the same units. An even cheaper or more efficient mix may exist outside the schedules tested.</p>
+<div class="scroll" tabindex="0" aria-label="Compared container plans"><table><thead><tr><th>Tested option</th><th>Boxes</th><th>Space used</th><th>Payload used</th><th>Entered trip estimate</th><th>View</th></tr></thead><tbody>
+{% for option in result.planning.comparison_options %}<tr><th scope="row">{% if option.goal == 'efficiency' %}Closest to both targets on the same plan{% elif option.goal == 'fewer' %}Fewer boxes, similar efficiency{% else %}Lowest fully priced comparable plan{% endif %}<br><span class="muted">{{ option.equipment|join:", " }}</span></th>
+<td>{{ option.count }}</td><td>{{ option.volume_pct|floatformat:1|default_if_none:"—" }}%</td><td>{{ option.payload_pct|floatformat:1|default_if_none:"—" }}%</td><td>{% if option.trip_cost != None %}{{ result.planning.mix_pricing.currency }} {{ option.trip_cost }}{% else %}Unknown{% endif %}</td>
+<td>{% if option.current %}Current{% else %}<form method="post" action="{% url 'multi-plan' %}" target="_blank" rel="noopener">{% csrf_token %}{% for key,value in mix_snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button type="submit" name="mix_goal" value="{{ option.goal }}">Open plan</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></details>
+{% endif %}
+
 {% if result.planning.recommended %}
   {% with r=result.planning.recommended %}
   <p><strong>Original automatic plan:</strong> {{ r.equipment }} · {{ r.count }} containers · {{ r.placed }} placed · {{ r.remaining }} remaining · {{ r.volume|floatformat:2 }} m³ nominal inside volume.</p>

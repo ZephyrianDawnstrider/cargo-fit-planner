@@ -334,3 +334,55 @@ class AutomaticEquipmentTests(SimpleTestCase):
         items = parse_csv(response.content.decode())
         self.assertEqual([(i['source_item_id'],i['hs_code'],i['length_mm'],i['weight_kg']) for i in items],
                          [('A','010121',5890,10),('A','010121',5890,10)])
+
+    def test_joint_efficiency_before_container_count_and_require_same_cargo(self):
+        from .multi_container import _rank_mixes
+        def row(idx, boxes, volume, payload, price, ids=('A','B')):
+            return (idx,{'totals':{'placed_count':len(ids)},
+                         'loads':[{'placed':[{'item_id':item} for item in ids]}]+[{'placed':[]} for _ in range(boxes-1)]},
+                    {'volume_pct':volume,'payload_pct':payload,'trip_cost_cents':price})
+        efficient=row(0,3,95,95,3700)
+        much_emptier=row(1,2,90,95,1000)
+        swap_cargo=row(2,1,94,94,500,ids=('A','C'))
+        too_expensive=row(3,2,94,94,4100)
+        partial=row(4,1,95,95,1,ids=('A',))
+        comparable=row(5,2,94,96,3200)
+        chosen, options=_rank_mixes([efficient,much_emptier,swap_cargo,too_expensive,partial],{'paid':1},'')
+        self.assertEqual(chosen[0],0)
+        chosen, options=_rank_mixes([efficient,much_emptier,swap_cargo,too_expensive,partial,comparable],{'paid':1},'')
+        self.assertEqual(chosen[0],5)
+        self.assertEqual(dict(options)['cost'][0],5)
+        self.assertEqual(dict(options)['efficiency'][0],0)
+
+    def test_road_and_sea_amounts_are_separate_and_not_guessed(self):
+        text=self.header+'A,Cargo,10400,2300,2000,23000,1,false,fixed\n'
+        data={'container_id':'auto','max_containers':'1','cargo_csv':text,
+              'mix_1':'40std','mix_currency':'INR','mix_cost_scope':'both',
+              'mix_cost_reference':'Synthetic rate example','cost_road_40std':'800.55'}
+        incomplete=self.client.post('/multi/',data)
+        self.assertContains(incomplete,'Estimate incomplete')
+        self.assertIsNone(incomplete.context['result']['planning']['efficiency']['trip_cost'])
+        complete=self.client.post('/multi/',{**data,'cost_sea_40std':'2499.45'})
+        self.assertContains(complete,'INR 3300.00')
+        result=complete.context['result']
+        self.assertAlmostEqual(result['planning']['efficiency']['payload_pct'],23000/28800*100)
+        self.assertAlmostEqual(result['planning']['efficiency']['volume_pct'],47.84/67.6665484*100,places=2)
+        exact=self.client.post('/multi/export/json/',complete.context['snapshot'])
+        self.assertEqual(exact.json()['planning']['efficiency']['trip_cost'],'3300.00')
+        self.assertEqual(self.client.post('/multi/',{**data,'cost_sea_40std':'-3'}).status_code,400)
+        self.assertEqual(self.client.post('/multi/',{**data,'cost_sea_measured_2':'100'}).status_code,400)
+
+    def test_supplied_price_ratios_distinguish_equipment_mixes(self):
+        data={'container_id':'auto','max_containers':'3','mix_cost_scope':'road',
+              'measured_equipment_json':json.dumps([
+                  self.profile('Measured 9 ft example',2700),self.profile('Measured 18 ft example',5400)]),
+              'cost_road_40std':'8000','cost_road_measured_1':'1000','cost_road_measured_2':'1600',
+              'cargo_csv':self.header+('A,Long,10400,2300,2000,18500,1,false,fixed\n'
+                'B,Medium,5100,2300,2000,9400,1,false,fixed\nC,Small,2600,2300,2000,8800,1,false,fixed\n')}
+        compact=self.client.post('/multi/',data)
+        self.assertEqual(compact.status_code,200)
+        plan=compact.context['result']
+        self.assertEqual([box['equipment_key'] for box in plan['loads']],['40std','measured_2','measured_1'])
+        self.assertEqual(plan['planning']['efficiency']['trip_cost'],'10600.00')
+        two=self.client.post('/multi/',{**data,'mix_1':'40std','mix_2':'40std'})
+        self.assertEqual(two.context['result']['planning']['efficiency']['trip_cost'],'16000.00')

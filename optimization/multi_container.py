@@ -5,6 +5,7 @@ attempts are not duplicated in each load. No global cargo centroid is meaningful
 across separate equipment, so centres are reported per load only.
 """
 from copy import deepcopy
+from itertools import combinations
 from .packing import pack_items, _validate_items, _hold_summary, MAX_CANDIDATE_CHECKS_PER_PACK
 from .allowances import _settings, _active, _equipment, _transform, _restore
 
@@ -167,41 +168,93 @@ def pack_equipment_mix(items, catalog, schedule, *, allowances=None, budget=2500
     }
 
 
-def select_equipment_mix(items, catalog, *, max_containers, allowances=None, budget=75000):
-    """Compare dry-box schedules with one bounded budget, not a cost optimum."""
-    def volume(code):
-        kind, measured = catalog[code]
-        inner = _equipment(kind, measured)['inside_mm']
-        return inner['length']*inner['width']*inner['height']
-    sizes = sorted(catalog, key=lambda c:(volume(c), c))
+TARGET_UTILIZATION = 95.0
+EFFICIENCY_TOLERANCE = 2.0  # percentage points per measure, not an optimization guarantee
+
+
+def mix_metrics(result, trip_rates=None):
+    loads, totals = result['loads'], result['totals']
+    volume = sum(_nominal_mm3(load['container']) for load in loads)/1e9
+    payload = sum(load['container']['max_payload_kg'] for load in loads)
+    volume_pct = totals['placed_volume_m3']/volume*100 if volume else None
+    payload_pct = totals['placed_weight_kg']/payload*100 if payload else None
+    rates = trip_rates or {}
+    known = bool(loads) and all(load['equipment_key'] in rates for load in loads)
+    cents = sum(rates[load['equipment_key']] for load in loads) if known else None
+    return {'volume_pct':volume_pct,'payload_pct':payload_pct,'inside_volume_m3':volume,
+            'payload_capacity_kg':payload,'unused_volume_m3':max(0,volume-totals['placed_volume_m3']),
+            'trip_cost_cents':cents}
+
+
+def _nominal_mm3(profile):
+    inner = profile['inside_mm']
+    return inner['length']*inner['width']*inner['height']
+
+
+def _rank_mixes(candidates, rates, goal):
+    def gaps(m):
+        return tuple(abs(m[key]-TARGET_UTILIZATION) if m[key] is not None else 100
+                     for key in ('volume_pct','payload_pct'))
+    def efficiency(entry):
+        diffs = gaps(entry[2])
+        return sum(gap*gap for gap in diffs),max(diffs),len(entry[1]['loads']),entry[0]
+    count = max(r['totals']['placed_count'] for _,r,_ in candidates)
+    group = [entry for entry in candidates if entry[1]['totals']['placed_count']==count]
+    efficient = min(group,key=efficiency)
+    assigned = lambda entry:frozenset(p['item_id'] for load in entry[1]['loads'] for p in load['placed'])
+    originals = assigned(efficient)
+    bound = gaps(efficient[2])
+    like_for_like = [entry for entry in group if assigned(entry)==originals
+                     and all(a <= b+EFFICIENCY_TOLERANCE+1e-9 for a,b in zip(gaps(entry[2]),bound))]
+    costs = [entry for entry in like_for_like if entry[2]['trip_cost_cents'] is not None]
+    least_cost = min(costs,key=lambda entry:(entry[2]['trip_cost_cents'],efficiency(entry))) if costs else None
+    base_cost = efficient[2]['trip_cost_cents']
+    can_consolidate = [entry for entry in like_for_like if len(entry[1]['loads']) < len(efficient[1]['loads'])
+                       and (base_cost is None or (entry[2]['trip_cost_cents'] is not None and entry[2]['trip_cost_cents']<=base_cost))]
+    fewer = min(can_consolidate,key=lambda entry:(len(entry[1]['loads']),efficiency(entry))) if can_consolidate else None
+    recommended = fewer or efficient
+    selected = {'efficiency':efficient,'fewer':fewer,'cost':least_cost}.get(goal) or recommended
+    options = [('efficiency',efficient)]
+    if fewer: options.append(('fewer',fewer))
+    if rates and least_cost: options.append(('cost',least_cost))
+    return selected, options
+
+
+def select_equipment_mix(items, catalog, *, max_containers, allowances=None, budget=75000,
+                         trip_rates=None, goal=''):
+    """Bounded dry-box comparison: keep cargo coverage before dual utilization."""
+    volumes = {c:_nominal_mm3(_equipment(*profile)) for c,profile in catalog.items()}
+    sizes = sorted(catalog, key=lambda c:(volumes[c], c))
     schedules = [(c,)*max_containers for c in sizes]
     if max_containers > 1 and len(sizes)>1:
-        pairs = list(zip(sizes,sizes[1:]))
-        pairs.append((sizes[0],sizes[-1]))
+        pairs = (list(combinations(sizes,2)) if len(items)<=30 else
+                 list(dict.fromkeys([*zip(sizes,sizes[1:]),(sizes[0],sizes[-1])])))
         for small,big in pairs:
             for big_count in sorted({1,max_containers-1}):
-                schedule = (big,)*big_count+(small,)*(max_containers-big_count)
-                if schedule not in schedules:
-                    schedules.append(schedule)
+                schedules.append((big,)*big_count+(small,)*(max_containers-big_count))
     if max_containers >= 3 and len(sizes)>=3:
-        triples = list(zip(sizes,sizes[1:],sizes[2:]))
-        triples.append((sizes[0],sizes[len(sizes)//2],sizes[-1]))
+        triples = (list(combinations(sizes,3)) if len(items)<=30 else
+                   list(dict.fromkeys([*zip(sizes,sizes[1:],sizes[2:]),(sizes[0],sizes[len(sizes)//2],sizes[-1])])))
         for small,medium,big in triples:
-            schedule = (big,medium)+(small,)*(max_containers-2)
-            if schedule not in schedules:
-                schedules.append(schedule)
+            schedules.append((big,medium)+(small,)*(max_containers-2))
+    schedules = list(dict.fromkeys(schedules))
     share = budget//len(schedules)
-    chosen = None
-    score = None
     remaining = budget
+    candidates = []
     for index, schedule in enumerate(schedules):
         this_budget = min(2*share,remaining) if index == len(schedules)-1 else share
         result = pack_equipment_mix(items,catalog,schedule,allowances=allowances,budget=this_budget)
         remaining -= this_budget-result['planning'].pop('candidate_checks_remaining')
-        preference = (-result['totals']['placed_count'],len(result['loads']),
-                      sum(volume(load['equipment_key']) for load in result['loads']),index)
-        if score is None or preference < score:
-            score,chosen = preference,result
+        candidates.append((index,result,mix_metrics(result,trip_rates)))
+    selected,options = _rank_mixes(candidates,trip_rates,goal)
+    _,chosen,metrics = selected
     chosen['planning'].update(candidate_budget=budget,candidate_checks_used=budget-remaining,
-                              equipment_schedules_tested=len(schedules))
+                              equipment_schedules_tested=len(schedules), goal=goal if any(key==goal for key,_ in options) else '',
+                              efficiency=metrics, target_pct=TARGET_UTILIZATION,
+                              consolidation_tolerance_pp=EFFICIENCY_TOLERANCE,
+                              comparison_options=[{'goal':key,'count':len(result['loads']),
+                                  'current':selected[0]==index,
+                                  'equipment':[load['container']['name'] for load in result['loads']],
+                                  **data} for key,(index,result,data) in options],
+                              fully_priced_candidates=sum(meta['trip_cost_cents'] is not None for _,_,meta in candidates))
     return chosen
