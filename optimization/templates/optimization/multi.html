@@ -10,7 +10,7 @@
 .loading-controls:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}.loading-preview button[aria-disabled="true"]{opacity:.58;cursor:default}
 .loading-legend{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;color:var(--muted)}.loading-status{min-height:1.5em;font-variant-numeric:tabular-nums}
 .scope-options{display:flex;gap:12px;flex-wrap:wrap;margin:.4rem 0}.scope-options label{display:flex;gap:6px;align-items:center;padding:.4rem .65rem;border:1px solid var(--border);border-radius:8px}.scope-options input{width:auto}[data-lane-scope][hidden]{display:none!important}.demo-cargo{border:1px solid var(--border);border-radius:8px;padding:4px 12px;margin:12px 0}.demo-cargo summary{font-weight:700}
-.loading-jumps{display:flex;flex-wrap:wrap;gap:.4rem 1rem;list-style:none;padding:0;margin:.4rem 0}.loading-jumps a{display:inline-flex;align-items:center;min-height:44px;text-underline-offset:.15em}.cargo-entry{margin:1rem 0}.cargo-entry h3{margin:0 0 .4rem}.cargo-entry p{margin:.4rem 0}.cargo-entry label{margin:.5rem 0}.cargo-entry textarea{display:block;margin-top:.35rem}.cargo-entry #planner-draft-feedback:empty{margin:0}.plan-action{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .9rem;margin:.75rem 0}.plan-action button{font-weight:700}.cargo-examples{margin-top:.75rem}.cargo-examples nav{display:flex;flex-wrap:wrap;gap:.45rem 1rem}.cargo-examples nav a{display:inline-flex;align-items:center;min-height:44px}
+.loading-jumps{display:flex;flex-wrap:wrap;gap:.4rem 1rem;list-style:none;padding:0;margin:.4rem 0}.loading-jumps a{display:inline-flex;align-items:center;min-height:44px;text-underline-offset:.15em}.cargo-entry{margin:1rem 0}.cargo-entry h3{margin:0 0 .4rem}.cargo-entry p{margin:.4rem 0}.cargo-entry label{margin:.5rem 0}.cargo-entry textarea{display:block;margin-top:.35rem}.cargo-entry #planner-draft-feedback:empty{margin:0}.plan-action{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .9rem;margin:.75rem 0}.plan-action button{font-weight:700}.loading-demo-link{display:inline-flex;align-items:center;min-height:44px}.cargo-examples{margin-top:.75rem}.cargo-examples nav{display:flex;flex-wrap:wrap;gap:.45rem 1rem}.cargo-examples nav a{display:inline-flex;align-items:center;min-height:44px}
 </style></head><body><a href="#main-content" class="skip-link">Skip to main content</a><main id="main-content" tabindex="-1">
 {% if snapshot.lane_example != 'yes' %}<p><a href="{% url 'upload' %}?restore=single" data-preserve-multi-draft>← Single-container interactive workspace</a></p>{% endif %}
 <h1>Plan multiple containers</h1><p class="muted">Add cargo. Cargo Fit tests supported dry-box options and recommends a mix of up to five containers.</p>
@@ -40,12 +40,14 @@
 <label>Cargo CSV<textarea name="cargo_csv" id="multi-copy-csv" rows="5" required spellcheck="false" aria-describedby="cargo-csv-hint{% if error_field == 'multi-copy-csv' %} multi-plan-error{% endif %}"{% if error_field == 'multi-copy-csv' %} aria-invalid="true"{% endif %}>{{ snapshot.cargo_csv }}</textarea></label>
 {% if not loading_demo %}
 <div class="plan-action"><button type="submit" id="plan-containers">{% if snapshot.lane_example == 'yes' %}Plan example{% else %}Plan containers{% endif %}</button>
+{% if request.method == 'GET' and not request.GET.restore and not request.GET.from and not snapshot.cargo_csv and snapshot.lane_example != 'yes' %}
+<a class="loading-demo-link" href="{% url 'multi-plan' %}?demo=loading">Try the loading demo</a>
+{% endif %}
 <a href="#lane-costs" class="muted" data-rate-field>Enter optional freight rates</a></div>
 {% endif %}
 {% if not loading_demo and not result and not error and snapshot.lane_example != 'yes' %}
-<details class="cargo-examples"><summary>Try a loading demo or freight example</summary>
+<details class="cargo-examples"><summary>Try a freight example</summary>
 <nav aria-label="Editable freight examples">
-<a href="{% url 'multi-plan' %}?demo=loading">Try the loading demo</a>
 <a href="{% url 'multi-plan' %}?demo=lanes-road" target="_blank" rel="noopener noreferrer">Road: Ankara → Istanbul</a>
 <a href="{% url 'multi-plan' %}?demo=lanes-sea" target="_blank" rel="noopener noreferrer">Sea: Yokohama → Hamburg</a>
 <a href="{% url 'multi-plan' %}?demo=lanes" target="_blank" rel="noopener noreferrer">Both: Delhi → Nhava Sheva → Jebel Ali</a>

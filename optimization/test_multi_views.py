@@ -25,17 +25,21 @@ class MultiViewsTests(SimpleTestCase):
     def test_get_and_rendered_plan(self):
         page = self.client.get('/multi/')
         self.assertContains(page, 'Plan multiple containers')
-        self.assertContains(page, '>Try the loading demo</a>')
+        self.assertContains(page, 'href="/multi/?demo=loading">Try the loading demo</a>', count=1)
+        self.assertContains(page, '<details class="cargo-examples"><summary>Try a freight example</summary>')
         self.assertContains(page, 'name="cargo_csv"')
         self.assertNotContains(page, 'class="demo-cargo"')
         first_form = page.content.decode().split('id="multi-plan-form"',1)[1].split('</form>',1)[0]
         self.assertEqual(first_form.count('type="submit"'), 1)
         own_flow = ('Shipment mode', 'id="multi-copy-csv"', 'id="plan-containers"',
-                    'Try a loading demo or freight example', 'Equipment settings (optional)')
+                    '?demo=loading', 'Try a freight example', 'Equipment settings (optional)')
+        actions = first_form.split('<div class="plan-action">', 1)[1].split('</div>', 1)[0]
+        self.assertIn('?demo=loading', actions)
         self.assertEqual([first_form.index(part) for part in own_flow],
                          sorted(first_form.index(part) for part in own_flow))
         r=self.client.post('/multi/',self.data())
         self.assertEqual(r.status_code,200,r.content)
+        self.assertNotContains(r, '?demo=loading')
         for text in ('Container 1','Container 2','1</strong>units remaining','container_limit_reached',
                      'UNVERIFIED','Export full plan JSON','not a batch 3D editor'):
             self.assertContains(r,text)
@@ -49,7 +53,10 @@ class MultiViewsTests(SimpleTestCase):
             self.assertContains(r, text)
 
     def test_demo_reveals_preview_after_planning_without_hiding_normal_cargo(self):
+        for query in ('?restore=multi', '?from=single', '?demo=lanes'):
+            self.assertNotContains(self.client.get('/multi/' + query), '?demo=loading')
         demo = self.client.get('/multi/?demo=loading')
+        self.assertNotContains(demo, '?demo=loading')
         self.assertContains(demo, '<details class="demo-cargo"><summary>View or edit demo cargo and settings</summary>')
         self.assertContains(demo, '<button type="submit" autofocus>Plan the demo</button>')
         self.assertEqual(demo.content.decode().split('id="multi-plan-form"',1)[1].split('</form>',1)[0].count('type="submit"'), 1)
