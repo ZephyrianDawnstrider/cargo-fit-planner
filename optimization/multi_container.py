@@ -139,11 +139,15 @@ def pack_equipment_mix(items, catalog, schedule, *, allowances=None, budget=2500
                 placed['load_number'] = number
             loads.append(load)
         unresolved = {}
+        catalog_label = result['container']['name']
         for item in result['unplaced']:
             if item['reason'] in ('manual_compliance_hold','temperature_control_manual_hold'):
                 remaining.append(item)
             else:
-                unresolved[item['item_id']] = item
+                unresolved[item['item_id']] = {
+                    **item,
+                    'last_attempt': {'equipment': catalog_label, 'reason': item['reason']},
+                }
         if unresolved and not budget:
             stop = 'candidate_budget_exhausted'
         pending = [p for p in pending if p['item_id'] in unresolved]

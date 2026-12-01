@@ -196,7 +196,7 @@ def _lane_pricing(data,catalog,*,fetch_ecb=True):
         raise LaneInputError('Choose an exchange-rate source.','fx_mode')
     if mode=='ecb' and wanted and data.get('lane_example')!='yes':
         from .ecb_fx import snapshot_for, units_per_usd
-        snapshot, signed = snapshot_for(data.get('ecb_snapshot',''),fetch_ecb)
+        snapshot, signed = snapshot_for(data.get('ecb_snapshot',''),fetch_ecb,strict_replay=not fetch_ecb)
         meta['ecb_snapshot'] = signed
         meta['ecb_unavailable'] = []
         for leg,code in wanted.items():

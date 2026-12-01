@@ -597,8 +597,9 @@ class AutomaticEquipmentTests(SimpleTestCase):
             row=next(csv.DictReader(io.StringIO(export.content.decode())))
             self.assertEqual((row['road_fx_source'],row['road_fx_date'],row['combined_usd']),
                              ('ECB daily reference','2026-11-30','3500.25'))
-            expired=self.client.post('/multi/export/json/',{**snapshot,'ecb_snapshot':'not-signed'}).json()
-            self.assertIsNone(expired['planning']['efficiency']['trip_cost'])
+            invalid=self.client.post('/multi/export/json/',{**snapshot,'ecb_snapshot':'not-signed'})
+            self.assertContains(invalid,'Return to the planner and repack before exporting.',status_code=400)
+            self.assertNotIn('Content-Disposition', invalid)
         with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted):
             override=self.client.post('/multi/',{**data,'road_local_per_usd':'100','lane_fx_date':'2026-12-01'})
         self.assertContains(override,'Road + sea estimate: USD 3300.25')
@@ -608,6 +609,48 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertContains(outage,'ECB reference unavailable')
         self.assertContains(outage,'Road estimate: INR 80000.00')
         self.assertContains(outage,'Shipment total: not available')
+        with patch('optimization.ecb_fx.latest_snapshot',side_effect=AssertionError('Exports must not fetch')):
+            replay=self.client.post('/multi/export/json/',outage.context['snapshot'])
+        self.assertIsNone(replay.json()['planning']['efficiency']['trip_cost'])
+
+    def test_expired_ecb_snapshot_cannot_silently_change_cost_selected_equipment(self):
+        data={'container_id':'auto','max_containers':'1','mix_goal':'cost','lane_pricing':'yes',
+              'mix_cost_scope':'both','mix_currency':'TRY','road_pickup':'Ankara','road_delivery':'Istanbul',
+              'sea_departure':'Istanbul','sea_arrival':'Hamburg','lane_transfer_direction':'road_sea',
+              'lane_transfer_confirmed':'yes','cost_road_20std':'4000','cost_sea_20std':'500',
+              'cost_road_40std':'4000','cost_sea_40std':'100','fx_mode':'ecb',
+              'cargo_csv':self.header+'A,Crate,500,500,500,10,1,false,fixed\n'}
+        quoted={'date':'2026-12-01','rates':{'USD':'1.25','TRY':'50'}}
+        clock=1_800_000_000
+        with patch('django.core.signing.time.time',return_value=clock):
+            with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted):
+                page=self.client.post('/multi/',data)
+            snapshot=page.context['snapshot']
+            replay=self.client.post('/multi/export/json/',snapshot).json()
+            self.assertEqual(replay['loads'][0]['equipment_key'],'40std')
+            self.assertEqual(replay['planning']['efficiency']['trip_cost'],'200.00')
+        with patch('django.core.signing.time.time',return_value=clock+86_401):
+            with patch('optimization.ecb_fx.latest_snapshot',side_effect=AssertionError('Exports must not fetch')):
+                for path,options in (('json',{}),('csv',{}),('quotes',{'lane_only':'yes'})):
+                    with self.subTest(path=path):
+                        expired=self.client.post(f'/multi/export/{path}/',{**snapshot,**options})
+                        self.assertContains(expired,'Return to the planner and repack before exporting.',status_code=400)
+                        self.assertNotIn('Content-Disposition',expired)
+            with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted) as refresh:
+                repacked=self.client.post('/multi/',snapshot)
+            refresh.assert_called_once()
+            self.assertEqual(repacked.context['result']['loads'][0]['equipment_key'],'40std')
+
+    def test_auto_geometry_explains_the_bound_of_the_named_last_box(self):
+        data={'container_id':'auto','max_containers':'2',
+              'cargo_csv':self.header+'A,Long crate,13000,2200,1800,1000,1,false,fixed\n'}
+        page=self.client.post('/multi/',data)
+        item=page.context['result']['unplaced'][0]
+        self.assertEqual(item['reason'],'equipment_mix_exhausted')
+        self.assertEqual(item['last_attempt']['reason'],'door_or_container_dimensions')
+        self.assertContains(page,'In the last attempted box ('+item['last_attempt']['equipment']+')')
+        self.assertContains(page,'Inside length: needs 13000 mm, limit 5896 mm')
+        self.assertEqual(page.context['result']['planning']['stop_reason'],'equipment_mix_exhausted')
 
     def test_scope_first_modes_and_three_isolated_examples(self):
         from html.parser import HTMLParser

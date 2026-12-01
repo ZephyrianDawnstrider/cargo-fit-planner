@@ -52,7 +52,14 @@ class LoadingPathTests(SimpleTestCase):
         data = dict(cargo_csv=manifest, max_containers='2', container_id='20std', packing_watch='on')
         response = self.client.post('/multi/', data)
         self.assertContains(response, 'Play checked loading paths · 5 steps', count=2)
-        self.assertContains(response, '>Suggested loading order</h3>', count=2)
+        self.assertContains(response, 'id="loading-order-1" tabindex="-1">Container 1 · Suggested loading order</h3>')
+        self.assertContains(response, 'id="loading-order-2" tabindex="-1">Container 2 · Suggested loading order</h3>')
+        self.assertContains(response, '<strong>Suggested first crate: Crate 5 (D5-001)</strong>', count=1)
+        self.assertContains(response, '<strong>Suggested first crate: Crate 10 (D10-001)</strong>', count=1)
+        for number, first in [(1, 'Crate 5 (D5-001)'), (2, 'Crate 10 (D10-001)')]:
+            self.assertRegex(response.content.decode(),
+                             rf'id="loading-order-{number}"[^>]+>[^<]+</h3>\s*'
+                             rf'<p><strong>Suggested first crate: {re.escape(first)}</strong></p>')
         self.assertContains(response, 'Paths are checked in a simplified model, not verified for actual loading.', count=2)
         self.assertContains(response, 'prefers-reduced-motion')
         self.assertContains(response, '1 additional unit placed')
@@ -101,5 +108,6 @@ class LoadingPathTests(SimpleTestCase):
         self.assertNotContains(page, 'Open loading preview')
         self.assertNotContains(page, 'Paths are checked in a simplified model')
         self.assertNotContains(page, 'Play checked loading paths')
+        self.assertNotContains(page, 'Suggested first crate:')
         response = self.client.post('/multi/export/json/', data).json()
         self.assertTrue(all(p['loading_order'] is None for p in response['loads'][0]['placed']))

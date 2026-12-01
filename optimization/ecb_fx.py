@@ -79,12 +79,15 @@ def latest_snapshot():
     return candidate if _fresh(candidate) else None
 
 
-def snapshot_for(token, fetch):
+def snapshot_for(token, fetch, *, strict_replay=False):
     if token:
         try:
             return signing.loads(token,salt=_SALT,max_age=86400), token
         except signing.BadSignature:
-            return None, signing.dumps(None,salt=_SALT)
+            if strict_replay:
+                raise ValueError('This plan’s exchange-rate snapshot has expired or is no longer valid. Return to the planner and repack before exporting.') from None
+            # Packing a new plan can fetch afresh. A valid signed None above
+            # still pins an unavailable rate table rather than fetching again.
     snap = latest_snapshot() if fetch else None
     return snap, signing.dumps(snap,salt=_SALT)
 
