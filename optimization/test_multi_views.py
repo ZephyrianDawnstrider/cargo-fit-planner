@@ -64,7 +64,7 @@ class MultiViewsTests(SimpleTestCase):
         self.assertContains(result, 'id="multi-draft-status" role="status"')
         self.assertContains(result, 'form="multi-plan-form">Repack updated cargo')
         self.assertLess(page.index('id="multi-submitted-result"'), page.index('Export full plan JSON'))
-        self.assertLess(page.index('id="multi-submitted-result"'), page.index('Numbered loading order'))
+        self.assertLess(page.index('id="multi-submitted-result"'), page.index('Suggested loading order'))
         self.assertLess(page.index('id="multi-submitted-result"'), page.index('Remaining cargo and review holds'))
         invalid = self.client.post(reverse('multi-plan'), {**data, 'cargo_csv': ''})
         self.assertNotContains(invalid, 'id="multi-submitted-result"', status_code=400)

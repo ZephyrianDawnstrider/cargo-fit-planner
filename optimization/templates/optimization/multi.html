@@ -82,11 +82,12 @@
 {% if load.pricing.status == 'estimate' %}<p>Estimate: {{ load.pricing.currency }} {{ load.pricing.amount }}</p>{% else %}<p>Unpriced: {{ load.pricing.reason }}</p>{% endif %}
 {% if load.allowances %}<p class="notice">{{ load.allowances.notice }}</p>{% endif %}
 
-<h3 id="loading-order-{{ load.load_number }}" tabindex="-1">Numbered loading order</h3>
+<h3 id="loading-order-{{ load.load_number }}" tabindex="-1">Suggested loading order</h3>
 {% with preview=load.loading_preview %}
 {% if preview.status == 'checked' %}
 <details open class="loading-preview" data-loading-player>
   <summary>Play checked loading paths · {{ preview.steps|length }} steps</summary>
+  <p>Paths are checked in a simplified model, not verified for actual loading.</p>
   <p>{{ preview.notice }}</p>
   <div class="loading-legend"><span>Closed end · inside container</span><span>Dashed line: door · staging floor to its right</span></div>
   <svg role="img" aria-label="Top-down loading animation. Step numbers match the table below." viewBox="0 0 300 100"></svg>
@@ -97,7 +98,7 @@
   <p class="loading-status muted" data-progress role="status">The numbered table below is available without playback.</p>
   {{ preview|json_script:"" }}
 </details>
-{% else %}<p class="notice">{{ preview.message }}</p>{% endif %}
+{% else %}<p class="notice">No suggested order. {{ preview.message }}</p>{% endif %}
 {% endwith %}
 <p>Coordinates are relative to this container. This is not a batch 3D editor.</p>
 <div class="scroll" tabindex="0" aria-label="Container {{ load.load_number }} item coordinates"><table><thead><tr><th>Load step</th><th>Unit ID</th><th>Source ID</th><th>Name</th><th>X, Y, Z mm</th><th>DX, DY, DZ mm</th><th>Gross kg</th><th>Mass above kg</th></tr></thead><tbody>{% for p in load.placed %}<tr><td>{{ p.loading_order|default_if_none:'—' }}</td><td>{{ p.item_id }}</td><td>{{ p.source_item_id }}</td><td>{{ p.name }}</td><td>{{ p.x }}, {{ p.y }}, {{ p.z }}</td><td>{{ p.dx }}, {{ p.dy }}, {{ p.dz }}</td><td>{{ p.weight_kg }}</td><td>{{ p.supported_cargo_kg|default:0 }}</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}

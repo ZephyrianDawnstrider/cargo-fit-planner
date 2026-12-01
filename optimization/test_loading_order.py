@@ -52,6 +52,8 @@ class LoadingPathTests(SimpleTestCase):
         data = dict(cargo_csv=manifest, max_containers='2', container_id='20std', packing_watch='on')
         response = self.client.post('/multi/', data)
         self.assertContains(response, 'Play checked loading paths · 5 steps', count=2)
+        self.assertContains(response, '>Suggested loading order</h3>', count=2)
+        self.assertContains(response, 'Paths are checked in a simplified model, not verified for actual loading.', count=2)
         self.assertContains(response, 'prefers-reduced-motion')
         self.assertContains(response, '1 additional unit placed')
         response = self.client.post('/multi/export/json/', data)
@@ -94,7 +96,8 @@ class LoadingPathTests(SimpleTestCase):
             'B,Top,5896,2350,100,5,1,false,fixed,,\n'
         ), max_containers='1')
         page = self.client.post('/multi/', data)
-        self.assertContains(page, 'this load contains stacked cargo')
+        self.assertContains(page, 'No suggested order. No preview: this load contains stacked cargo.')
+        self.assertNotContains(page, 'Paths are checked in a simplified model')
         self.assertNotContains(page, 'Play checked loading paths')
         response = self.client.post('/multi/export/json/', data).json()
         self.assertTrue(all(p['loading_order'] is None for p in response['loads'][0]['placed']))
