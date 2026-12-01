@@ -40,6 +40,7 @@ ALLOWLIST = (
     "optimization/templates/optimization/planner_draft.js",
     "optimization/templates/optimization/benchmark.html",
     "optimization/templates/optimization/multi.html",
+    "optimization/templates/optimization/ecb_prefill.js",
     "optimization/templates/optimization/loading_playback.js",
     "optimization/templates/optimization/scene.js",
     "optimization/templates/optimization/submitted_result.js",

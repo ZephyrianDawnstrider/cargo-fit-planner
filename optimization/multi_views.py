@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
 from collections import Counter
 
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
@@ -469,6 +469,22 @@ def _context(data=None):
                              for key, (label, limit) in RATE_FIELDS.items()],
             'shipment_inputs': [{'key': key, 'label': label, 'limit': limit, 'value': snapshot[key]}
                                 for key, (label, limit) in single.SHIPMENT_FIELDS.items()]}
+
+
+@require_http_methods(['GET'])
+def ecb_reference(request):
+    """Small public rates-only response; no cargo or quote values are accepted."""
+    from .ecb_fx import snapshot_for, units_per_usd
+    snapshot, token = snapshot_for('',True)
+    if not snapshot:
+        response = JsonResponse({'available':False,'rates':{}},status=503)
+        response['Cache-Control']='no-store'
+        return response
+    rates = {code:str(units_per_usd(snapshot,code).quantize(Decimal('0.00000001')))
+             for code in snapshot['rates']}
+    response = JsonResponse({'available':True,'date':snapshot['date'],'rates':rates,'snapshot':token})
+    response['Cache-Control']='public, max-age=120'
+    return response
 
 
 @never_cache
