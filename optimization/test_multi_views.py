@@ -507,3 +507,47 @@ class AutomaticEquipmentTests(SimpleTestCase):
         exported=self.client.post('/multi/export/quotes/',{**data,'lane_only':'yes'})
         row=next(csv.DictReader(io.StringIO(exported.content.decode())))
         self.assertEqual((row['road_amount'],row['combined_usd']),('',''))
+
+    def test_cost_table_never_uses_partial_leg_as_full_total(self):
+        data={'container_id':'auto','max_containers':'2','lane_pricing':'yes','mix_cost_scope':'road',
+              'road_pickup':'Ankara','road_delivery':'Istanbul','mix_currency':'EUR','cost_road_40std':'450',
+              'mix_1':'40std','mix_2':'20std','cargo_csv':self.header+
+              'LONG,Example long,10400,2200,2000,1000,1,false,fixed\nSHORT,Example short,5000,2200,2000,1000,1,false,fixed\n'}
+        page=self.client.post('/multi/',data)
+        self.assertContains(page,'Freight cost by container')
+        self.assertContains(page,'Only 1 of 2 priced')
+        self.assertContains(page,'Shipment total: not available')
+        self.assertContains(page,'Road rate missing')
+        self.assertEqual(page.context['result']['planning']['efficiency']['partial_leg_costs']['road']['amount'],'450.00')
+
+    def test_ecb_conversion_is_pinned_and_manual_is_preferred(self):
+        inputs=self.client.get('/multi/?demo=lanes').context['snapshot']
+        data={**inputs,'lane_example':'','fx_mode':'ecb','road_local_per_usd':'','lane_fx_date':'','sea_display_currency':'EUR'}
+        quoted={'date':'2026-11-30','rates':{'USD':'1.25','INR':'100','EUR':'1'}}
+        with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted) as feed:
+            page=self.client.post('/multi/',data)
+            self.assertEqual(feed.call_count,1)
+        self.assertContains(page,'Road + sea estimate: USD 3500.25')
+        self.assertContains(page,'Sea estimate: EUR 2000.20')
+        self.assertContains(page,'ECB daily reference · as of 2026-11-30')
+        self.assertContains(page,'Freight cost by container')
+        self.assertTrue(page.context['snapshot']['ecb_snapshot'])
+        with patch('optimization.ecb_fx.latest_snapshot',side_effect=AssertionError('Exports must not fetch')):
+            snapshot=page.context['snapshot']
+            js=self.client.post('/multi/export/json/',snapshot).json()
+            self.assertEqual(js['planning']['efficiency']['trip_cost'],'3500.25')
+            export=self.client.post('/multi/export/quotes/',{**snapshot,'lane_only':'yes'})
+            row=next(csv.DictReader(io.StringIO(export.content.decode())))
+            self.assertEqual((row['road_fx_source'],row['road_fx_date'],row['combined_usd']),
+                             ('ECB daily reference','2026-11-30','3500.25'))
+            expired=self.client.post('/multi/export/json/',{**snapshot,'ecb_snapshot':'not-signed'}).json()
+            self.assertIsNone(expired['planning']['efficiency']['trip_cost'])
+        with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted):
+            override=self.client.post('/multi/',{**data,'road_local_per_usd':'100','lane_fx_date':'2026-12-01'})
+        self.assertContains(override,'Road + sea estimate: USD 3300.25')
+        self.assertContains(override,'Manual override · as of 2026-12-01')
+        with patch('optimization.ecb_fx.latest_snapshot',return_value=None):
+            outage=self.client.post('/multi/',data)
+        self.assertContains(outage,'ECB reference unavailable')
+        self.assertContains(outage,'Road estimate: INR 80000.00')
+        self.assertContains(outage,'Shipment total: not available')

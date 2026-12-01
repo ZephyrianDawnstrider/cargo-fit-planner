@@ -33,7 +33,7 @@ COST_SETTINGS = ('mix_currency', 'mix_cost_scope', 'mix_cost_reference')
 LANE_FIELDS = ('lane_pricing','sea_departure','sea_arrival','road_pickup','road_delivery',
                'sea_display_currency','road_local_per_usd','sea_display_per_usd','lane_fx_date',
                'lane_transfer_direction','lane_transfer_confirmed','lane_example',
-               'road_quote_rate_currency','road_quote_currency_confirm')
+               'road_quote_rate_currency','road_quote_currency_confirm','fx_mode','ecb_snapshot')
 SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS, *COST_FIELDS, *COST_SETTINGS, *LANE_FIELDS, 'mix_goal')
 
 
@@ -136,7 +136,7 @@ def _location_key(value):
     return locode.group(1).replace(' ','') if locode else value
 
 
-def _lane_pricing(data,catalog):
+def _lane_pricing(data,catalog,*,fetch_ecb=True):
     enabled = data.get('lane_pricing')=='yes'
     rates,currency,scope,reference,legs = _trip_costs(data,catalog)
     meta = {'currency':('USD' if scope=='sea' else currency),'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled}
@@ -184,6 +184,28 @@ def _lane_pricing(data,catalog):
             date.fromisoformat(rawdate)
         except ValueError:
             raise LaneInputError('Add the date for the exchange rate you entered.','lane_fx_date') from None
+    sources = {leg:{'source':'USD (no conversion)' if chosen[leg]=='USD' else 'Manual override',
+                    'date':None if chosen[leg]=='USD' else rawdate,'rate':str(rate)}
+               for leg,rate in fx.items()}
+    wanted = {leg:chosen[leg] for leg in selected if leg not in fx and chosen[leg]
+              and any(a==leg for a,_ in legs)}
+    mode = data.get('fx_mode','').strip() or 'manual'
+    if mode not in ('manual','ecb'):
+        raise LaneInputError('Choose an exchange-rate source.','fx_mode')
+    if mode=='ecb' and wanted and data.get('lane_example')!='yes':
+        from .ecb_fx import snapshot_for, units_per_usd
+        snapshot, signed = snapshot_for(data.get('ecb_snapshot',''),fetch_ecb)
+        meta['ecb_snapshot'] = signed
+        meta['ecb_unavailable'] = []
+        for leg,code in wanted.items():
+            rate = units_per_usd(snapshot,code)
+            if rate is None:
+                meta['ecb_unavailable'].append(code)
+                continue
+            fx[leg] = rate
+            sources[leg] = {'source':'ECB daily reference','date':snapshot['date'],
+                            'rate':str(rate.quantize(Decimal('0.00000001')))}
+    meta['fx_sources']=sources
     meta.update(currency=currency if scope=='road' else 'USD', road_currency=currency, sea_currency=sea_currency,
                 fx_date=rawdate, has_locations=any(meta[key] for pair in endpoints.values() for key in pair))
     direction = data.get('lane_transfer_direction','').strip()
@@ -249,6 +271,16 @@ def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
     metrics['trip_cost'] = _display_cost(metrics)
     used = list(dict.fromkeys(load['equipment_key'] for load in plan['loads']))
     metrics['leg_costs'] = _lane_cost_detail([load['equipment_key'] for load in plan['loads']],leg_rates,meta,fx)
+    if meta.get('lane_mode') and plan['loads']:
+        metrics['partial_leg_costs'] = {'road':None, 'sea':None}
+        keys = [load['equipment_key'] for load in plan['loads']]
+        for leg in meta['selected_legs']:
+            priced = [code for code in keys if (leg,code) in leg_rates]
+            if 0 < len(priced) < len(keys):
+                partial = _lane_cost_detail(priced,leg_rates,meta,fx)[leg]
+                metrics.setdefault('partial_leg_costs',{})[leg] = {
+                    **partial, 'priced_count': len(priced), 'total_count': len(keys),
+                }
     pricing_missing = {}
     figure = lambda key, label: pricing_missing.setdefault(key,label)
     if meta.get('lane_mode') and (meta['rates_entered'] or meta['has_locations']) and used:
@@ -274,11 +306,11 @@ def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
         load['planning_trip_amount'] = _display_cost({'trip_cost_cents':int(rates[code]+Decimal('0.5')) if code in rates else None})
 
 
-def _select_mixed(data, items, limit, allowances):
+def _select_mixed(data, items, limit, allowances, *, fetch_ecb=True):
     from .allowances import _active, _equipment, _settings, _transform
     from .multi_container import mix_metrics, pack_equipment_mix, select_equipment_mix, TARGET_UTILIZATION, EFFICIENCY_TOLERANCE
     catalog = _equipment_catalog(data)
-    rates,leg_rates,price_meta,fx = _lane_pricing(data,catalog)
+    rates,leg_rates,price_meta,fx = _lane_pricing(data,catalog,fetch_ecb=fetch_ecb)
     goal = data.get('mix_goal','').strip()
     if goal not in ('','efficiency','fewer','cost'):
         raise ValueError('Choose a valid comparison option.')
@@ -327,7 +359,7 @@ def _select_mixed(data, items, limit, allowances):
     return plan
 
 
-def _plan(data):
+def _plan(data, *, fetch_ecb=True):
     # Never silently reinterpret a single-load allocation or edited placement.
     if data.get('allocation_json', '').strip():
         raise ValueError('Customer allocations are not supported in multi-container mode. Use the single-container workspace.')
@@ -356,11 +388,11 @@ def _plan(data):
     if watch not in ('', 'on'):
         raise ValueError('Invalid packing watcher selection.')
     solver = pack_with_watch if watch == 'on' else pack_multiple
-    result = (_select_mixed(data, items, int(limit), allowances) if container_id=='auto' else
+    result = (_select_mixed(data, items, int(limit), allowances,fetch_ecb=fetch_ecb) if container_id=='auto' else
               solver(items, container_id=container_id, custom_profile=custom,
                      max_containers=int(limit), allowances=allowances))
     if container_id in CONTAINERS and data.get('lane_pricing')=='yes':
-        rates,leg_rates,meta,fx = _lane_pricing(data,{code:(code,None) for code in CONTAINERS})
+        rates,leg_rates,meta,fx = _lane_pricing(data,{code:(code,None) for code in CONTAINERS},fetch_ecb=fetch_ecb)
         for load in result['loads']:
             load['equipment_key']=container_id
         _attach_lane_pricing(result,rates,leg_rates,meta,fx)
@@ -412,7 +444,7 @@ def _plan(data):
 
 def _context(data=None):
     snapshot = {field: '' for field in SNAPSHOT_FIELDS}
-    snapshot.update(container_id='auto', max_containers='5',mix_cost_scope='road',sea_display_currency='USD')
+    snapshot.update(container_id='auto', max_containers='5',mix_cost_scope='road',sea_display_currency='USD',fx_mode='ecb')
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
         snapshot.update({field: data.get(field, snapshot[field]) for field in SNAPSHOT_FIELDS})
@@ -456,7 +488,7 @@ def index(request):
     if request.method == 'GET' and request.GET.get('demo') == 'lanes':
         context['snapshot'].update(
             cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nDEMO,Example crate,10400,2300,2000,18500,1,false,fixed\n',
-            container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',mix_currency='INR',
+            container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',mix_currency='INR',fx_mode='manual',
             mix_cost_scope='both',road_pickup='Delhi, India',road_delivery='INNSA · Nhava Sheva',
             sea_departure='INNSA · Nhava Sheva',sea_arrival='AEJEA · Jebel Ali',
             lane_transfer_direction='road_sea',lane_transfer_confirmed='yes',
@@ -474,6 +506,7 @@ def index(request):
                 saved['road_quote_rate_currency'] = saved['mix_currency']
             saved['road_quote_currency_confirm'] = ''
             planning = context['result']['planning']
+            saved['ecb_snapshot'] = planning.get('mix_pricing',{}).get('ecb_snapshot','')
             if planning.get('equipment_mode'):
                 context['mix_slots'] = [
                     {'field': field,'selected': selected}
@@ -496,7 +529,7 @@ def _export(request, kind):
     if not single._COMPUTE_SLOT.acquire(blocking=False):
         return single._busy_response()
     try:
-        result = _plan(request.POST)
+        result = _plan(request.POST,fetch_ecb=False)
         filename = f'cargo-multi-plan.{kind}'
         if kind == 'csv' and request.POST.get('remaining_only') == 'yes':
             filename = 'cargo-remaining-for-replanning.csv'
@@ -527,12 +560,14 @@ def _export(request, kind):
             fields=('load_number','equipment','scope','provenance','road_pickup','road_delivery',
                     'sea_departure','sea_arrival','transfer_confirmed','transfer_direction','transfer_point',
                     'road_currency','road_amount','road_usd','sea_usd','sea_display_currency','sea_display_amount',
-                    'combined_usd','exchange_rate_date','quote_source','notice')
+                    'combined_usd','exchange_rate_date','road_fx_source','road_fx_date','road_fx_units_per_usd',
+                    'sea_fx_source','sea_fx_date','sea_fx_units_per_usd','quote_source','notice')
             writer=csv.DictWriter(out,fieldnames=fields)
             writer.writeheader()
             for load in result['loads']:
                 legs=load.get('planning_trip_costs',{})
                 road,sea=legs.get('road',{}),legs.get('sea',{})
+                fs=meta.get('fx_sources',{})
                 row={key:meta.get(key) for key in ('scope','provenance','road_pickup','road_delivery','sea_departure',
                                                    'sea_arrival','transfer_confirmed','transfer_direction','transfer_point')}
                 writer.writerow(single._safe_csv_row({
@@ -541,6 +576,8 @@ def _export(request, kind):
                     'sea_usd':sea.get('usd'),'sea_display_currency':sea.get('currency'),'sea_display_amount':sea.get('amount'),
                     'combined_usd':load.get('planning_trip_amount') if meta.get('scope')=='both' and meta.get('transfer_confirmed') else None,
                     'exchange_rate_date':meta.get('fx_date'),'quote_source':meta.get('reference'),
+                    'road_fx_source':fs.get('road',{}).get('source'),'road_fx_date':fs.get('road',{}).get('date'),'road_fx_units_per_usd':fs.get('road',{}).get('rate'),
+                    'sea_fx_source':fs.get('sea',{}).get('source'),'sea_fx_date':fs.get('sea',{}).get('date'),'sea_fx_units_per_usd':fs.get('sea',{}).get('rate'),
                     'notice':('Illustrative example, not a carrier quote.' if result['is_lane_example'] else
                               'User-entered planning estimate. Verify charges and validity with your carrier or forwarder.'),
                 }))

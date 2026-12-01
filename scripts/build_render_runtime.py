@@ -31,6 +31,7 @@ ALLOWLIST = (
     "optimization/allocation.py",
     "optimization/allowances.py",
     "optimization/pricing.py",
+    "optimization/ecb_fx.py",
     "optimization/vessels.py",
     "optimization/vessel_directory.py",
     "optimization/openwaters.py",
