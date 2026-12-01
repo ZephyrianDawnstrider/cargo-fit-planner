@@ -21,7 +21,7 @@
 {% endif %}
 {% if error %}<p id="multi-plan-error" class="error" role="alert" tabindex="-1" autofocus>{{ error }}</p>{% endif %}
 <form id="multi-plan-form" method="post" action="{% url 'multi-plan' %}">{% csrf_token %}
-{% if loading_demo %}<div class="quick-start"><p>10 example crates and a limit of two containers are ready. Plan the demo, then open the preview to see the numbered loading order.</p><button type="submit"{% if not error %} autofocus{% endif %}>Plan the demo</button></div>
+{% if loading_demo %}<div class="quick-start"><p>10 example crates and a limit of two containers are ready. Plan the demo, then open the preview to see the suggested loading order if the simplified model finds a full path.</p><button type="submit"{% if not error %} autofocus{% endif %}>Plan the demo</button></div>
 <details class="demo-cargo"{% if error %} open{% endif %}><summary>View or edit demo cargo and settings</summary>{% endif %}
 <div class="grid"><label>Container size and type (same for every load)<select name="container_id">{% for p in profiles %}<option value="{{ p.id }}" {% if snapshot.container_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="custom_dry" {% if snapshot.container_id == 'custom_dry' %}selected{% endif %}>Custom measured closed dry box · unverified</option></select></label>
 <label>Maximum containers (1–5)<input name="max_containers" type="number" min="1" max="5" step="1" required value="{{ snapshot.max_containers }}"></label></div>
@@ -65,7 +65,7 @@
   <p id="multi-size-status" role="status"></p>
 </section>
 {% endif %}
-{% if result.loads.0.loading_preview.status == 'checked' %}<p><a class="preview-action" href="#loading-order-1">Open loading preview</a></p>{% elif result.loads %}<p><a href="#loading-order-1">Review the first container’s loading order</a></p>{% endif %}
+{% if result.loads.0.loading_preview.status == 'checked' %}<p><a class="preview-action" href="#loading-order-1">Open loading preview</a></p>{% elif result.loads %}<p><a href="#loading-order-1">See why the first container has no suggested order</a></p>{% endif %}
 <p class="muted">Results and exports use the submitted cargo list and settings. Editing an input hides this plan until you repack. Container numbers are labels, not equipment IDs or bookings.</p>
 {% if result.watcher %}<div class="notice"><strong>Packing watcher · {{ result.watcher.added_units }} additional unit{{ result.watcher.added_units|pluralize }} placed</strong><p>{{ result.watcher.message }}</p><p>Original: {{ result.watcher.baseline_placed }} units in {{ result.watcher.baseline_containers }} containers. {% if result.watcher.trial_containers != None %}Trial: {{ result.watcher.trial_placed }} units in {{ result.watcher.trial_containers }} containers. {% endif %}Selected plan: {{ result.watcher.selected_containers }} containers.</p>{% if result.watcher.trial_checks != None %}<p>Trial placement checks: {{ result.watcher.trial_checks }} / {{ result.watcher.trial_budget }}.</p>{% endif %}</div>{% endif %}
 <p>{{ result.planning.notice }}</p><p class="muted">Why planning stopped: {{ planning_stop_text }} <span title="Planning stop code">({{ result.planning.stop_reason }})</span>. Candidate checks: {{ result.planning.candidate_checks_used }} / {{ result.planning.candidate_budget }} for the whole plan.</p>

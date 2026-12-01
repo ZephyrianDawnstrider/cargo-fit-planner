@@ -16,6 +16,7 @@ urlpatterns = [
     path("layout/validate/", mvp_views.validate_layout, name="validate-layout"),
     path("export/csv/", mvp_views.export_csv, name="export-csv"),
     path("export/json/", mvp_views.export_json, name="export-json"),
+    path("export/quotes/", mvp_views.export_quotes, name="export-quotes"),
     path("vessels/embed/", mvp_views.vesselfinder_embed, name="vesselfinder-embed"),
     path("vessels/name-directory/", name_directory, name="vessel-name-directory"),
     path("vessels/search/", mvp_views.vessel_search, name="vessel-search"),

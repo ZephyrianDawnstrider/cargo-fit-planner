@@ -276,18 +276,26 @@ def index(request):
     return response
 
 
+def _export_result(data):
+    """Rebuild the submitted result and revalidate any manual layout before export."""
+    container_id = data.get("container_id", "20std").strip()
+    shipment = _shipment_data(data)
+    custom = _custom_profile_data(data, container_id)
+    result = _pack_source(data.get("cargo_csv", ""), container_id, custom,
+                          _allocation_data(data), _allowances_data(data))
+    result = _apply_manual_snapshot(result, data)
+    result["pricing"] = estimate(result, shipment, quote_fields(data))
+    result["shipment"] = shipment
+    return result, shipment
+
+
 @require_POST
 @never_cache
 def export_csv(request):
     if not _COMPUTE_SLOT.acquire(blocking=False):
         return _busy_response()
     try:
-        container_id = request.POST.get("container_id", "20std").strip()
-        shipment = _shipment_data(request.POST)
-        custom_profile = _custom_profile_data(request.POST, container_id)
-        result = _pack_source(request.POST.get("cargo_csv", ""), container_id, custom_profile, _allocation_data(request.POST), _allowances_data(request.POST))
-        result = _apply_manual_snapshot(result, request.POST)
-        result["pricing"] = estimate(result, shipment, quote_fields(request.POST))
+        result, shipment = _export_result(request.POST)
         output = io.StringIO(newline="")
         fields = [
             "item_id", "source_item_id", "customer_id", "name", "status", "reason",
@@ -315,8 +323,9 @@ def export_csv(request):
             "special_handling_review_notice": result["special_handling_review"]["notice"],
             "planning_allowances_json": json.dumps(result.get("allowances", {}), ensure_ascii=False),
             "customer_allocation_json": json.dumps(result.get("allocation", {}), ensure_ascii=False),
-            "whole_load_cost_estimate": result["pricing"]["amount"],
-            "cost_currency": result["pricing"]["currency"], "cost_status": result["pricing"]["status"],
+            # Legacy item CSV columns are intentionally blank. Charges belong
+            # to the freight summary, never to individual or held cargo rows.
+            "whole_load_cost_estimate": "", "cost_currency": "", "cost_status": "",
             "profile_length_mm": profile["inside_mm"]["length"],
             "profile_width_mm": profile["inside_mm"]["width"],
             "profile_height_mm": profile["inside_mm"]["height"],
@@ -353,15 +362,43 @@ def export_json(request):
     if not _COMPUTE_SLOT.acquire(blocking=False):
         return _busy_response()
     try:
-        container_id = request.POST.get("container_id", "20std").strip()
-        shipment = _shipment_data(request.POST)
-        custom_profile = _custom_profile_data(request.POST, container_id)
-        result = _pack_source(request.POST.get("cargo_csv", ""), container_id, custom_profile, _allocation_data(request.POST), _allowances_data(request.POST))
-        result = _apply_manual_snapshot(result, request.POST)
-        result["pricing"] = estimate(result, shipment, quote_fields(request.POST))
-        result["shipment"] = shipment
+        result, _ = _export_result(request.POST)
         response = HttpResponse(json.dumps(result, indent=2), content_type="application/json; charset=utf-8")
         response["Content-Disposition"] = 'attachment; filename="cargo-packing.json"'
+        return response
+    except (ValueError, TypeError, UnicodeError) as exc:
+        return HttpResponse(str(exc), status=400, content_type="text/plain; charset=utf-8")
+    finally:
+        _COMPUTE_SLOT.release()
+
+
+@require_POST
+@never_cache
+def export_quotes(request):
+    if not _COMPUTE_SLOT.acquire(blocking=False):
+        return _busy_response()
+    try:
+        result, shipment = _export_result(request.POST)
+        pricing = result["pricing"]
+        output = io.StringIO(newline="")
+        fields = ("container_id", "placed_count", "whole_load_cost_estimate",
+                  "cost_currency", "cost_status", "quote_json", "pricing_notice",
+                  "pricing_reason", *SHIPMENT_FIELDS)
+        writer = csv.DictWriter(output, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow(_safe_csv_row({
+            "container_id": result["container"]["id"],
+            "placed_count": result["totals"]["placed_count"],
+            "whole_load_cost_estimate": pricing["amount"],
+            "cost_currency": pricing["currency"],
+            "cost_status": pricing["status"],
+            "quote_json": json.dumps(pricing["quote"], ensure_ascii=False),
+            "pricing_notice": pricing["notice"],
+            "pricing_reason": pricing["reason"],
+            **shipment,
+        }))
+        response = HttpResponse(output.getvalue(), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="cargo-freight-summary.csv"'
         return response
     except (ValueError, TypeError, UnicodeError) as exc:
         return HttpResponse(str(exc), status=400, content_type="text/plain; charset=utf-8")
