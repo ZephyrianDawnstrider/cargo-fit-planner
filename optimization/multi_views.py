@@ -382,7 +382,11 @@ def _plan(data, *, fetch_ecb=True):
     if single._source_too_large(source):
         raise LaneInputError('CSV is too large. Keep uploads under 256 KiB.', 'multi-copy-csv')
     items = parse_csv(source)
-    shipment, quote = single._shipment_data(data), quote_fields(data)
+    shipment = single._shipment_data(data)
+    try:
+        quote = quote_fields(data)
+    except ValueError as exc:
+        raise LaneInputError(str(exc), 'scoped-quote') from exc
     allowances = single._allowances_data(data)
     from .multi_container import pack_multiple
     from .packing_watch import pack_with_watch
@@ -417,7 +421,10 @@ def _plan(data, *, fetch_ecb=True):
         result['totals']['unplaced_volume_m3'] = sum(
             item['length_mm']*item['width_mm']*item['height_mm'] for item in result['unplaced']) / 1e9
     # Validate a supplied quote even when nothing can be placed.
-    estimate({'container': result['container'] or CONTAINERS['20std'], 'placed': [], 'totals': {}}, shipment, quote)
+    try:
+        estimate({'container': result['container'] or CONTAINERS['20std'], 'placed': [], 'totals': {}}, shipment, quote)
+    except ValueError as exc:
+        raise LaneInputError(str(exc), 'scoped-quote') from exc
     for load in result['loads']:
         order = load['loading_preview'] = loading_order(load)
         numbers = {step['item_id']: step['number'] for step in order['steps']}
@@ -469,11 +476,24 @@ def _context(data=None):
          'sea_key':f'cost_sea_{code}', 'sea':snapshot[f'cost_sea_{code}']}
         for code in COST_CODES
     ]
+    quote_choices = {
+        'rate_basis': [('trip', 'Per container (trip)'), ('tonne', 'Per tonne'), ('m3', 'Per cubic metre')],
+        'rate_container_id': [(key, profile['name']) for key, profile in CONTAINERS.items()],
+    }
+    quote_inputs = []
+    for key, (label, limit) in RATE_FIELDS.items():
+        value = snapshot[key]
+        choices = quote_choices.get(key, [])
+        # Keep a previously submitted unknown value visible for correction rather than silently dropping it.
+        if choices and value and value not in {code for code, _ in choices}:
+            choices = [*choices, (value, 'Previous entry (not a listed option): ' + value)]
+        quote_inputs.append({'key': key, 'label': 'Rate basis' if key == 'rate_basis' else
+                             'Quoted equipment' if key == 'rate_container_id' else label,
+                             'limit': limit, 'value': value, 'choices': choices})
     return {'snapshot': snapshot, 'profiles': CONTAINERS.values(), 'measured_forms':measured,
             'cost_inputs':cost_inputs,'has_costs':any(snapshot[key] for key in (*COST_FIELDS, *LANE_FIELDS) if key not in ('lane_pricing','sea_display_currency','fx_mode','ecb_snapshot')),
             'has_measured':any(snapshot[field] for field in MEASURED_FIELDS),
-            'quote_inputs': [{'key': key, 'label': label, 'limit': limit, 'value': snapshot[key]}
-                             for key, (label, limit) in RATE_FIELDS.items()],
+            'quote_inputs': quote_inputs,
             'shipment_inputs': [{'key': key, 'label': label, 'limit': limit, 'value': snapshot[key]}
                                 for key, (label, limit) in single.SHIPMENT_FIELDS.items()]}
 

@@ -22,6 +22,29 @@ class MultiViewsTests(SimpleTestCase):
             rate_valid_from='2026-01-01',rate_valid_until='2026-12-31',rate_shipment_date='2026-11-17',
             rate_source='Synthetic fixture',rate_included='Fixture charge',rate_excluded='Tax excluded')
 
+    def test_scoped_quote_controls_are_optional_and_server_feedback_opens_section(self):
+        page = self.client.get('/multi/')
+        self.assertContains(page, 'id="scoped-quote"><summary>')
+        self.assertContains(page, 'Leave the quoted amount blank to plan without a scoped quote.')
+        self.assertContains(page, 'id="rate_amount" name="rate_amount" type="number" inputmode="decimal" min="0" max="1000000000000" step="0.01"')
+        self.assertContains(page, 'id="rate_valid_from" name="rate_valid_from" type="date"')
+        self.assertContains(page, 'id="rate_valid_until" name="rate_valid_until" type="date"')
+        self.assertContains(page, 'id="rate_shipment_date" name="rate_shipment_date" type="date"')
+        self.assertContains(page, 'id="rate_basis" name="rate_basis"')
+        for value in ('trip', 'tonne', 'm3', '20std', '40std', '40hc'):
+            self.assertContains(page, f'<option value="{value}"')
+        self.assertNotContains(page, '<option value="custom_dry">')
+        packing_only = self.client.post('/multi/', {**self.data(), 'rate_amount': '', 'rate_currency': 'US'})
+        self.assertEqual(packing_only.status_code, 200)
+        invalid = self.client.post('/multi/', {**self.data(), **self.quote(), 'rate_amount': '-1'})
+        self.assertContains(invalid, 'id="scoped-quote" open', status_code=400)
+        self.assertContains(invalid, 'href="#scoped-quote">Quoted amount must be nonnegative', status_code=400)
+        bad_basis = self.client.post('/multi/', {**self.data(), **self.quote(), 'rate_basis': 'kg'})
+        self.assertContains(bad_basis, '<option value="kg" selected>Previous entry (not a listed option): kg</option>', status_code=400)
+        good_quote = self.client.post('/multi/', {**self.data(), **self.quote()})
+        self.assertContains(good_quote, '<option value="trip" selected>Per container (trip)</option>')
+        self.assertContains(good_quote, '<option value="20std" selected>')
+
     def test_get_and_rendered_plan(self):
         page = self.client.get('/multi/')
         self.assertContains(page, 'Plan multiple containers')
