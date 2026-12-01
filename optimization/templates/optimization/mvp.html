@@ -135,7 +135,7 @@
       <table id="cargo-editor"><thead><tr><th>Item ID</th><th>Name</th><th>HS code (optional)</th><th data-dimension-heading="Length">Length (mm)</th><th data-dimension-heading="Width">Width (mm)</th><th data-dimension-heading="Height">Height (mm)</th><th>Gross weight kg</th><th>Qty</th><th>Dangerous goods</th><th>Temperature control</th><th>More item options</th><th>Row actions</th></tr></thead><tbody id="cargo-rows"></tbody></table>
     </div>
     <div class="toolbar editor-toolbar"><button class="secondary" type="button" id="add-row">Add item row</button><button class="secondary" type="button" id="toggle-paste" aria-expanded="false" aria-controls="paste-panel">Paste Excel rows</button></div>
-    <div class="toolbar pack-actions"><button type="submit" form="cargo-form" id="pack-cargo">Pack cargo</button>{% if not sample_mode %}<button type="button" class="secondary" id="copy-cargo-to-multi" data-destination="{% url 'multi-plan' %}?from=single">Copy to multi-container planner</button>{% endif %}</div><p class="subtle" id="planner-draft-feedback" role="status"></p>
+    <div class="toolbar pack-actions"><button type="submit" form="cargo-form" id="pack-cargo" aria-describedby="pack-source">Pack cargo</button>{% if not sample_mode %}<button type="button" class="secondary" id="copy-cargo-to-multi" data-destination="{% url 'multi-plan' %}?from=single">Copy to multi-container planner</button>{% endif %}</div><div class="toolbar"><span id="pack-source" class="subtle" role="status">Packing from: item rows</span><button type="button" id="use-item-rows" class="secondary" hidden>Use item rows instead</button></div><p class="subtle" id="planner-draft-feedback" role="status"></p>
     <section id="paste-panel" class="paste-panel" hidden aria-labelledby="paste-title">
       <h3 id="paste-title">Paste spreadsheet rows</h3>
       <p id="paste-help" class="subtle">Paste tab-separated cells in this order for 9 columns: item ID, name, length, width, height, gross kg, quantity, stackable (true/false), orientation (fixed/yaw). Marking an item stackable does not let the planner place anything above it unless you also provide a positive maximum weight it can support and the rating source. Without a header, explicitly select the unit used for every pasted dimension, independently of the editor unit. The <a href="{% url 'cargo-template' %}">CSV template</a> header uses <code>length_mm</code>, <code>width_mm</code>, <code>height_mm</code>; these override the unit below. Convert imperial values before pasting. Do not mix units or include unit suffixes.</p>
@@ -149,14 +149,14 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       <p id="paste-feedback" class="subtle" role="status"></p>
     </section>
     <p id="manual-feedback" class="error" role="alert" tabindex="-1" hidden></p>
-    <form method="post" id="cargo-form" action="{% url 'upload' %}{% if sample_mode %}?sample={{ sample_mode }}{% endif %}">{% csrf_token %}<input type="hidden" name="cargo_csv" id="cargo-csv" value="{{ cargo_csv|escape }}"><input type="hidden" name="custom_profile_json" id="custom-profile-json" value="{{ custom_profile_json|escape }}"><input type="hidden" name="allocation_json" id="allocation-json" value="{{ allocation_json|escape }}"><input type="hidden" name="allowances_json" id="allowances-json" value="{{ allowances_json|escape }}"><input type="hidden" id="source-mode" value="manual"></form>
+    <form method="post" id="cargo-form" action="{% url 'upload' %}{% if sample_mode %}?sample={{ sample_mode }}{% endif %}">{% csrf_token %}<input type="hidden" name="cargo_csv" id="cargo-csv" value="{{ cargo_csv|escape }}"><input type="hidden" name="custom_profile_json" id="custom-profile-json" value="{{ custom_profile_json|escape }}"><input type="hidden" name="allocation_json" id="allocation-json" value="{{ allocation_json|escape }}"><input type="hidden" name="allowances_json" id="allowances-json" value="{{ allowances_json|escape }}"><input type="hidden" id="source-mode" value="manual"><input type="hidden" name="manual_draft_token" id="manual-draft-token" value="{{ manual_draft_token }}"></form>
     <details id="csv-tools"{% if validation_errors %} open{% endif %}><summary>Import or edit CSV instead</summary>
       <p class="note">CSV is limited to 256 KiB, 100 source rows, and 100 expanded items. Every dimension must be in whole millimetres under its <code>_mm</code> heading, without unit suffixes. Convert other units before importing. After packing, exports match the submitted snapshot; repack after making edits.</p>
-      <p><label for="csv-file">Load a CSV file into the editor</label><br><input id="csv-file" type="file" accept=".csv,text/csv" aria-describedby="upload-feedback"></p>
-      <p id="upload-feedback" class="subtle" aria-live="polite"></p>
-      <label for="csv-editor"><strong>Cargo CSV</strong></label>
+      <p><label for="csv-file">Preview a CSV file</label><br><input id="csv-file" type="file" accept=".csv,text/csv" aria-describedby="upload-feedback"></p>
+      <p id="upload-feedback" class="subtle" aria-live="polite"></p><p class="note">Opening a file does not change what Pack uses. Review the CSV, then choose whether to pack from it or replace the item rows.</p>
+      <label for="csv-editor"><strong>CSV preview</strong></label>
       <textarea id="csv-editor" spellcheck="false" aria-describedby="csv-help upload-feedback{% if validation_errors %} validation-title{% endif %}" {% if validation_errors %}aria-invalid="true"{% endif %}>{{ cargo_csv|default:'' }}</textarea>
-      <div class="toolbar" style="margin-top:10px"><button type="button" class="secondary" id="load-csv-rows">Load CSV into item rows</button>{% if not sample_mode %}<a class="button secondary" id="load-demo-csv" href="{% url 'upload' %}?sample=csv" target="_blank" rel="noopener noreferrer">Load sample CSV (new tab)</a>{% endif %}<span id="csv-mode-feedback" class="subtle" aria-live="polite"></span></div>
+      <div class="toolbar" style="margin-top:10px"><button type="button" class="secondary" id="load-csv-rows">Replace item rows with CSV</button><button type="button" class="secondary" id="use-csv">Use this CSV for packing</button>{% if not sample_mode %}<a class="button secondary" id="load-demo-csv" href="{% url 'upload' %}?sample=csv" target="_blank" rel="noopener noreferrer">Load sample CSV (new tab)</a>{% endif %}<span id="csv-mode-feedback" class="subtle" aria-live="polite"></span></div>
       <span id="csv-help" class="subtle">Required columns: item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation. The additional load-unit, floor-only and dangerous-goods columns are optional. To place cargo above an item, set <code>stackable</code> to true, enter a positive <code>max_supported_load_kg</code> and supply the <code>stacking_rating_source</code>.</span>
     </details>
     {% if error or validation_errors %}
@@ -178,6 +178,8 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
         <label>Road cap source reference <input id="road-cap-reference" name="road_cap_reference" form="cargo-form" maxlength="200" value="{{ road_cap_reference }}"></label>
       </div>
       <label><input id="road-cap-confirmed" type="checkbox" name="road_cap_confirmed" form="cargo-form" value="yes"{% if road_cap_confirmed %} checked{% endif %}> I checked this net cargo cap for the intended vehicle and road leg.</label>
+      <p id="road-cap-restore" class="note" role="status" hidden></p>
+      <button id="clear-road-cap" type="button" class="secondary" hidden>Remove road cap</button>
       <p class="subtle">The road cap is not copied to the multi-container planner. Enter cargo mass only, not the truck’s gross vehicle weight or the container rating. The app uses the lower of these two cargo limits, cannot combine a road cap with customer allocations, and does not verify vehicle, axle, route, or shipment approval.</p>
     </details>
     <details class="profile-card"><summary>Shipment and document references</summary><p class="subtle">Optional references are carried into exports; they do not reserve equipment or create a booking or bill of lading.</p><div class="form-grid"><label>Shipment reference <input name="shipment_reference" form="cargo-form" maxlength="80" value="{{ shipment.shipment_reference|default:'' }}"></label><label>Booking reference <input name="booking_reference" form="cargo-form" maxlength="80" value="{{ shipment.booking_reference|default:'' }}"></label><label>Bill of lading number <input name="bill_of_lading" form="cargo-form" maxlength="80" value="{{ shipment.bill_of_lading|default:'' }}"></label><label>Shipper <input name="shipper" form="cargo-form" maxlength="120" value="{{ shipment.shipper|default:'' }}"></label><label>Consignee <input name="consignee" form="cargo-form" maxlength="120" value="{{ shipment.consignee|default:'' }}"></label><label>Origin <input name="origin" form="cargo-form" maxlength="100" value="{{ shipment.origin|default:'' }}"></label><label>Destination <input name="destination" form="cargo-form" maxlength="100" value="{{ shipment.destination|default:'' }}"></label></div></details>
@@ -408,6 +410,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   const manualFeedback=document.getElementById('manual-feedback'), dimensionUnit=document.getElementById('dimension-unit');
   const columns=['item_id','name','length_mm','width_mm','height_mm','weight_kg','quantity','stackable','orientation','load_unit_type','floor_only','is_dg','un_number','imdg_class','packing_group','max_supported_load_kg','stacking_rating_source','requires_temperature_control','temperature_min_c','temperature_max_c','handling_source','dg_declaration_reference','hs_code'];
   const requiredColumns=columns.slice(0,9), booleanColumns=['stackable','floor_only','is_dg','requires_temperature_control'], dimensionFields=['length_mm','width_mm','height_mm'];
+  let activeCsv='';
   let markDraftChanged=()=>{}; // Until the submitted form values finish restoring.
   const acceptedLoadUnits=['carton_crate','palletized','drum_roll'];
   const lengthFactor={mm:1,cm:10,m:1000};
@@ -453,9 +456,81 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       if(error)throw new Error(`CSV row ${index+2}, ${key}: ${error}`);
     }
   }
-  function setManualRows(rows){rowBody.replaceChildren();for(const values of rows)addRow(values);if(!rowBody.children.length)addRow();sourceMode.value='manual';manualFeedback.hidden=true;}
-  function csvToRows(text){checkCsvDimensionUnits(text);const parsed=parseCsv(text);if(!parsed.length)throw new Error('CSV is empty.');const headers=parsed.shift().map((h,i)=>i===0?h.replace(/^\uFEFF/,''):h);if(requiredColumns.some(c=>!headers.includes(c))||headers.some(c=>!columns.includes(c))||new Set(headers).size!==headers.length)throw new Error('CSV columns do not match the supported manifest fields. Keep the CSV in validation mode.');const values=parsed.filter(r=>r.some(v=>v!==''));if(values.length>100||values.some(r=>r.length!==headers.length))throw new Error('CSV rows must match their header width and stay under 100 source rows. Keep this file in CSV mode for validation.');const idx=Object.fromEntries(headers.map((c,i)=>[c,i]));for(const row of values){for(const f of booleanColumns)if(idx[f]!==undefined&&!['true','false','yes','no','1','0'].includes(String(row[idx[f]]).trim().toLowerCase()))throw new Error(`CSV has an invalid ${f} value; keep it in CSV mode for validation.`);if(!['fixed','yaw'].includes(String(row[idx.orientation]).trim().toLowerCase()))throw new Error('CSV has an invalid orientation; keep it in CSV mode for validation.');if(idx.load_unit_type!==undefined&&!acceptedLoadUnits.includes(String(row[idx.load_unit_type]).trim().toLowerCase()))throw new Error('CSV has an invalid load-unit type; keep it in CSV mode for validation.');const dg=idx.is_dg===undefined?false:boolValue(row[idx.is_dg]);if(!dg&&['un_number','imdg_class','packing_group'].some(f=>idx[f]!==undefined&&String(row[idx[f]]).trim()))throw new Error('CSV has DG classification without dangerous-goods status; keep it in CSV mode for validation.');}setDimensionUnit('mm');setManualRows(values.map(row=>{const obj={item_id:'',name:'',length_mm:'',width_mm:'',height_mm:'',weight_kg:'',quantity:'1',stackable:'true',orientation:'fixed',load_unit_type:'carton_crate',floor_only:'false',is_dg:'false',un_number:'',imdg_class:'',packing_group:''};for(const c of headers){const value=row[idx[c]]??'';obj[c]=booleanColumns.includes(c)?String(value).trim().toLowerCase():['orientation','load_unit_type'].includes(c)?String(value).trim().toLowerCase():value;}return obj;}));}
-  function setCsvMode(message){markDraftChanged();sourceMode.value='csv';document.getElementById('csv-tools').open=true;document.getElementById('csv-mode-feedback').textContent=message||'CSV selected for packing.';}
+  function setManualRows(rows){rowBody.replaceChildren();for(const values of rows)addRow(values);if(!rowBody.children.length)addRow();useManualMode();manualFeedback.hidden=true;}
+  function parseCsvRows(text){checkCsvDimensionUnits(text);const parsed=parseCsv(text);if(!parsed.length)throw new Error('CSV is empty.');const headers=parsed.shift().map((h,i)=>i===0?h.replace(/^\uFEFF/,''):h);if(requiredColumns.some(c=>!headers.includes(c))||headers.some(c=>!columns.includes(c))||new Set(headers).size!==headers.length)throw new Error('CSV columns do not match the supported manifest fields. Keep the CSV in validation mode.');const values=parsed.filter(r=>r.some(v=>v!==''));if(values.length>100||values.some(r=>r.length!==headers.length))throw new Error('CSV rows must match their header width and stay under 100 source rows. Keep this file in CSV mode for validation.');const idx=Object.fromEntries(headers.map((c,i)=>[c,i]));for(const row of values){for(const f of booleanColumns)if(idx[f]!==undefined&&!['true','false','yes','no','1','0'].includes(String(row[idx[f]]).trim().toLowerCase()))throw new Error(`CSV has an invalid ${f} value; keep it in CSV mode for validation.`);if(!['fixed','yaw'].includes(String(row[idx.orientation]).trim().toLowerCase()))throw new Error('CSV has an invalid orientation; keep it in CSV mode for validation.');if(idx.load_unit_type!==undefined&&!acceptedLoadUnits.includes(String(row[idx.load_unit_type]).trim().toLowerCase()))throw new Error('CSV has an invalid load-unit type; keep it in CSV mode for validation.');const dg=idx.is_dg===undefined?false:boolValue(row[idx.is_dg]);if(!dg&&['un_number','imdg_class','packing_group'].some(f=>idx[f]!==undefined&&String(row[idx[f]]).trim()))throw new Error('CSV has DG classification without dangerous-goods status; keep it in CSV mode for validation.');}if(!values.length)throw new Error('Add at least one cargo row to the CSV.');return values.map(row=>{const obj={item_id:'',name:'',length_mm:'',width_mm:'',height_mm:'',weight_kg:'',quantity:'1',stackable:'true',orientation:'fixed',load_unit_type:'carton_crate',floor_only:'false',is_dg:'false',un_number:'',imdg_class:'',packing_group:''};for(const c of headers){const value=row[idx[c]]??'';obj[c]=booleanColumns.includes(c)?String(value).trim().toLowerCase():['orientation','load_unit_type'].includes(c)?String(value).trim().toLowerCase():value;}return obj;});}
+  function csvToRows(text){const rows=parseCsvRows(text);setDimensionUnit('mm',{includeRows:false});setManualRows(rows);}
+  const csvFeedback=document.getElementById('csv-mode-feedback');
+  const packSource=document.getElementById('pack-source'), useRows=document.getElementById('use-item-rows');
+  const useCsv=document.getElementById('use-csv'), importRows=document.getElementById('load-csv-rows');
+  function updatePackSource(){
+    const csv=sourceMode.value==='csv';
+    packSource.textContent=csv?'Packing from: selected CSV':'Packing from: item rows';
+    useRows.hidden=!csv;
+  }
+  function useManualMode(){sourceMode.value='manual';activeCsv='';updatePackSource();}
+  function setCsvMode(message, selectedCsv=csvEditor.value){
+    markDraftChanged();activeCsv=selectedCsv;sourceMode.value='csv';updatePackSource();
+    document.getElementById('csv-tools').open=true;
+    csvFeedback.textContent=message||'CSV selected for packing. Your item rows are unchanged.';
+  }
+  function packingCsv(){
+    if(sourceMode.value!=='csv')return manualCsv();
+    if(activeCsv!==csvEditor.value){
+      document.getElementById('csv-tools').open=true;
+      throw Object.assign(new Error('The CSV preview changed. Choose Use this CSV for packing to apply those edits, or switch back to item rows.'),{cargoInput:useCsv});
+    }
+    return activeCsv;
+  }
+  function stageCsv(){
+    markDraftChanged();
+    csvFeedback.textContent=sourceMode.value==='csv'
+      ? 'Preview changed. Confirm this CSV again or return to item rows before packing.'
+      : 'Preview only. Pack still uses your item rows.';
+  }
+  const draftToken=document.getElementById('manual-draft-token');
+  const csvBackupKey='cargo-fit-csv-backup-v1';
+  const saveManualBackup=()=>{
+    if(sourceMode.value!=='csv'){draftToken.value='';return;}
+    const rows=[...rowBody.children].map(cargoRowValues);
+    if(!hasEnteredCargo(rows)){draftToken.value='';return;}
+    const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    try{
+      sessionStorage.setItem(csvBackupKey,JSON.stringify({token,rows,unit:dimensionUnit.value}));
+      draftToken.value=token;
+    }catch(_){throw new Error('Your browser could not keep the item rows while packing the CSV. Use item rows instead or allow tab storage.');}
+  };
+  function restoreManualBackup(){
+    if(!draftToken.value)return false;
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(csvBackupKey));
+      if(saved?.token!==draftToken.value||!Object.hasOwn(lengthFactor,saved.unit)||!Array.isArray(saved.rows)||
+         saved.rows.length>100||!saved.rows.every(row=>row&&columns.every(field=>typeof row[field]==='string')))return false;
+      setDimensionUnit(saved.unit,{includeRows:false});setManualRows(saved.rows);
+      setCsvMode('The submitted CSV is selected. Your separate item rows are still here.');
+      return true;
+    }catch(_){return false;}
+  }
+  function restoreRoadCapMessage(message){
+    const notice=document.getElementById('road-cap-restore');
+    notice.hidden=false;notice.textContent=message;
+  }
+  const roadCap=document.getElementById('road-cargo-cap'), roadRef=document.getElementById('road-cap-reference');
+  const roadConfirm=document.getElementById('road-cap-confirmed'), clearRoadCap=document.getElementById('clear-road-cap');
+  let restoredRoadCap=false;
+  function restoreRoadDraft(cap,reference){
+    roadCap.value=cap;roadRef.value=reference;roadConfirm.checked=false;restoredRoadCap=true;
+    revealEditorDetails(roadConfirm);clearRoadCap.hidden=false;
+    restoreRoadCapMessage('Road cap restored. Check it for this vehicle and route again, or choose Remove road cap to plan without it.');
+  }
+  for(const field of [roadCap,roadRef])field.addEventListener('input',()=>{
+    roadConfirm.checked=false;clearRoadCap.hidden=!(restoredRoadCap||roadCap.value||roadRef.value);
+  });
+  clearRoadCap.hidden=!(roadCap.value||roadRef.value);
+  clearRoadCap.addEventListener('click',()=>{
+    roadCap.value='';roadRef.value='';roadConfirm.checked=false;restoredRoadCap=false;
+    restoreRoadCapMessage('Road cap removed. Packing uses the container rating only and does not verify the road leg.');
+    roadCap.focus();clearRoadCap.hidden=true;markDraftChanged();
+  });
   const entryNames={item_id:'item ID',name:'cargo name',length_mm:'length',width_mm:'width',height_mm:'height',weight_kg:'weight',quantity:'quantity'};
   let invalidCargoInput=null;
   function clearCargoError(){if(invalidCargoInput){invalidCargoInput.removeAttribute('aria-invalid');invalidCargoInput.removeAttribute('aria-describedby');invalidCargoInput=null;}manualFeedback.hidden=true;}
@@ -494,8 +569,45 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     return [columns.join(','),...data.map(r=>r.join(','))].join('\n')+'\n';
   }
   document.getElementById('add-row').addEventListener('click',()=>{try{addRow().querySelector('[data-field=item_id]').focus();manualFeedback.hidden=true;}catch(error){manualFeedback.textContent=error.message;manualFeedback.hidden=false;}});
-  document.getElementById('load-csv-rows').addEventListener('click',()=>{try{csvToRows(csvEditor.value);document.getElementById('csv-mode-feedback').textContent='CSV rows loaded into the manual editor. Review and pack.';}catch(error){document.getElementById('csv-mode-feedback').textContent=error.message;}});
-  document.getElementById('csv-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;const feedback=document.getElementById('upload-feedback');if(file.size>262144){feedback.textContent='CSV files must be under 256 KiB.';event.target.value='';return;}try{csvEditor.value=await file.text();setCsvMode(`${file.name} loaded. Review the CSV or load its rows into the editor.`);feedback.textContent=`${file.name} loaded. Choose Pack cargo when ready.`;}catch(_){feedback.textContent='The selected file could not be read. Try a UTF-8 CSV file.';}});
+  importRows.addEventListener('click',()=>{
+    try{
+      const rows=parseCsvRows(csvEditor.value);
+      const current=[...rowBody.children].map(cargoRowValues);
+      let identical=false;
+      try{identical=manualCsv().trim()===csvEditor.value.trim();}catch(_){}
+      if(hasEnteredCargo(current)&&!identical&&!window.confirm('Replace all current item rows with the CSV preview? Choose Cancel to keep your item rows and units.')){
+        csvFeedback.textContent='Import canceled. Item rows, units and packing source are unchanged.';importRows.focus();return;
+      }
+      setDimensionUnit('mm',{includeRows:false});setManualRows(rows);markDraftChanged();
+      csvFeedback.textContent='CSV imported. Pack now uses the item rows. Review the rows before packing.';
+    }catch(error){csvFeedback.textContent=error.message;}
+  });
+  useCsv.addEventListener('click',()=>{
+    try{
+      const preview=csvEditor.value;
+      if(new TextEncoder().encode(preview).length>262144)throw new Error('Keep CSV previews under 256 KiB.');
+      checkCsvDimensionUnits(preview);
+      const rows=parseCsv(preview);
+      if(!rows.slice(1).some(row=>row.some(cell=>cell.trim())))throw new Error('Add at least one cargo row to the CSV.');
+      if(rows.length>101)throw new Error('CSV may contain at most 100 cargo rows.');
+      setCsvMode();
+    }
+    catch(error){csvFeedback.textContent=error.message;}
+  });
+  useRows.addEventListener('click',()=>{
+    useManualMode();markDraftChanged();csvFeedback.textContent='Packing from item rows. The CSV preview is still here.';
+    document.getElementById('pack-cargo').focus();
+  });
+  let csvReadSequence=0;
+  document.getElementById('csv-file').addEventListener('change',async event=>{
+    const sequence=++csvReadSequence, file=event.target.files[0];if(!file)return;
+    const feedback=document.getElementById('upload-feedback');
+    if(file.size>262144){feedback.textContent='CSV files must be no larger than 256 KiB.';event.target.value='';return;}
+    try{
+      const preview=await file.text();if(sequence!==csvReadSequence)return;
+      csvEditor.value=preview;stageCsv();feedback.textContent=`${file.name} loaded into the preview. No import has been applied.`;
+    }catch(_){if(sequence===csvReadSequence)feedback.textContent='The selected file could not be read. Try a UTF-8 CSV file.';}
+  });
   const pasteOpener=document.getElementById('toggle-paste'), pastePanel=document.getElementById('paste-panel');
   function setPasteOpen(open){
     pastePanel.hidden=!open;
@@ -584,7 +696,6 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
     try{
       const {parsed,sourceUnit}=parsePastedCargo(field.value,dimensionUnit.value,rowBody.children.length,sourceUnitField.value);
       for(const row of parsed)addRow(row);
-      sourceMode.value='manual';
       feedback.textContent=`Added ${parsed.length} row${parsed.length===1?'':'s'}. Dimensions read as ${sourceUnit}${sourceUnit===dimensionUnit.value?'':` and converted to ${dimensionUnit.value}`}. Review and pack.`;
       field.value='';
       sourceUnitField.value='';
@@ -658,7 +769,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   }
   function restoreCustomProfile(){try{const p=JSON.parse(customJson.value);if(!p||!p.inside_mm||!p.door_mm)return;document.getElementById('custom-name').value=p.name||'';document.getElementById('custom-inside-length').value=p.inside_mm.length??'';document.getElementById('custom-inside-width').value=p.inside_mm.width??'';document.getElementById('custom-inside-height').value=p.inside_mm.height??'';document.getElementById('custom-door-width').value=p.door_mm.width??'';document.getElementById('custom-door-height').value=p.door_mm.height??'';document.getElementById('custom-payload').value=p.max_payload_kg??'';document.getElementById('custom-source-kind').value=p.dimensions_source?.kind||'';document.getElementById('custom-source-reference').value=p.dimensions_source?.reference||'';}catch(_){}}
   restoreCustomProfile();
-  document.getElementById('cargo-form').addEventListener('submit',event=>{clearCargoError();try{source.value=sourceMode.value==='csv'?csvEditor.value:manualCsv();if(!source.value.trim())throw new Error('Add cargo or load a CSV before packing.');if(sourceMode.value==='csv')checkCsvDimensionUnits(source.value);customJson.value=containerSelector.value==='custom_dry'?JSON.stringify(customProfileSnapshot()):'';}catch(error){event.preventDefault();manualFeedback.textContent=error.message;manualFeedback.hidden=false;
+  document.getElementById('cargo-form').addEventListener('submit',event=>{clearCargoError();try{if(restoredRoadCap&&(!roadConfirm.checked||!roadCap.value.trim()||!roadRef.value.trim()))throw Object.assign(new Error('Confirm the restored road cap or choose Remove road cap before packing.'),{cargoInput:roadConfirm});source.value=packingCsv();if(!source.value.trim())throw new Error('Add cargo or load a CSV before packing.');if(sourceMode.value==='csv')checkCsvDimensionUnits(source.value);customJson.value=containerSelector.value==='custom_dry'?JSON.stringify(customProfileSnapshot()):'';saveManualBackup();}catch(error){event.preventDefault();manualFeedback.textContent=error.message;manualFeedback.hidden=false;
     invalidCargoInput=error.cargoInput||null;
     if(invalidCargoInput){
       invalidCargoInput.setAttribute('aria-invalid','true');
@@ -667,7 +778,7 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
       invalidCargoInput.focus();
     }else manualFeedback.focus();
   }});
-  rowBody.addEventListener('input',event=>{sourceMode.value='manual';if(event.target===invalidCargoInput)clearCargoError();}); rowBody.addEventListener('change',()=>{sourceMode.value='manual';}); csvEditor.addEventListener('input',()=>setCsvMode('CSV selected for packing.'));
+  rowBody.addEventListener('input',event=>{if(event.target===invalidCargoInput)clearCargoError();}); csvEditor.addEventListener('input',()=>{csvReadSequence++;stageCsv();});
   const externalVesselForm=document.getElementById('external-vessel-form'),externalImo=document.getElementById('external-vessel-imo'),externalLink=document.getElementById('external-vessel-link'),externalStatus=document.getElementById('external-vessel-status');
   function clearExternalVesselLink(){externalLink.hidden=true;externalLink.removeAttribute('href');externalStatus.textContent='';}
   externalImo.addEventListener('input',clearExternalVesselLink);
@@ -718,15 +829,15 @@ BOX&#9;Carton&#9;600&#9;400&#9;350&#9;18&#9;1&#9;false&#9;fixed</pre>
   if(weatherForm)weatherForm.addEventListener('submit',async event=>{event.preventDefault();const feedback=document.getElementById('weather-feedback'),button=document.getElementById('weather-submit'),result=document.getElementById('weather-result');button.disabled=true;feedback.textContent='Requesting forecast…';result.hidden=true;try{const response=await fetch(weatherForm.action,{method:'POST',body:new FormData(weatherForm),credentials:'same-origin'});let payload;try{payload=await response.json();}catch(_){throw new Error(response.status===403?'Request rejected by security checks. Refresh the page and try again.':'Forecast response could not be read.');}if(!response.ok)throw new Error(payload.error?.message||`Forecast unavailable (HTTP ${response.status}).`);const show=(id,value,suffix='')=>{document.getElementById(id).textContent=value===null||value===undefined?'Unknown':`${value}${suffix}`;};show('weather-requested',`${payload.requested_coordinates.latitude}, ${payload.requested_coordinates.longitude}`);show('weather-grid',`${payload.forecast_grid_coordinates.latitude}, ${payload.forecast_grid_coordinates.longitude}`);show('weather-valid',payload.valid_at);show('weather-retrieved',payload.retrieved_at);show('weather-height',payload.wave_height_m,' m');show('weather-period',payload.wave_period_s,' s');show('weather-direction',payload.wave_direction_deg,'°');const sourceLink=document.getElementById('weather-source');sourceLink.href=payload.source.url;sourceLink.textContent=payload.source.name;document.getElementById('weather-model').textContent=payload.source.model;const attribution=document.getElementById('weather-attribution');attribution.href=payload.source.model_attribution_url;attribution.textContent=payload.source.model_attribution;feedback.textContent=payload.notice;result.hidden=false;}catch(error){feedback.textContent=error.message||'Forecast request failed. Try again later.';}finally{button.disabled=false;}});
   const existingSource=source.value,packingErrors=document.getElementById('packing-errors'),editErrorCsv=document.getElementById('packing-errors-edit-csv');
   if(editErrorCsv){
-    setCsvMode('This CSV is preserved for correction and validation.');
+    if(!restoreManualBackup())setCsvMode('This CSV is preserved for correction and validation.');
     editErrorCsv.addEventListener('click',event=>{
       if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
       event.preventDefault();
-      setCsvMode('CSV selected for correction.');
+      document.getElementById('csv-tools').open=true;
       csvEditor.focus();
     });
     csvEditor.addEventListener('input',()=>csvEditor.removeAttribute('aria-invalid'),{once:true});
-  }else if(existingSource.trim()){
+  }else if(existingSource.trim()&&!restoreManualBackup()){
     {% if sample_seed_csv %}setCsvMode('Sample CSV ready. Select Pack cargo to try it.');
     {% else %}try{csvToRows(existingSource);}catch(_){setCsvMode('This CSV is preserved for correction and validation.');}
     {% endif %}

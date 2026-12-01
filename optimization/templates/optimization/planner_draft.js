@@ -23,12 +23,14 @@
         const el = row.querySelector(`[data-field="${field}"]`);
         return [field, booleanColumns.includes(field) ? String(el.checked) : el.value];
       })));
-      write(draftKey, JSON.stringify({rows, mode: sourceMode.value, unit: dimensionUnit.value, csv: csvEditor.value}));
+      write(draftKey, JSON.stringify({rows, mode: sourceMode.value, unit: dimensionUnit.value, csv: csvEditor.value,
+        selectedCsv:sourceMode.value==='csv'&&activeCsv!==csvEditor.value?activeCsv:undefined,
+        road:{cap:roadCap.value,reference:roadRef.value,reconfirm:restoredRoadCap}}));
     }
     copyButton.addEventListener('click', () => {
       feedback.textContent = '';
       try {
-        const manifest = sourceMode.value === 'csv' ? csvEditor.value : manualCsv();
+        const manifest = packingCsv();
         if (!manifest.trim()) throw new Error('Add cargo or load a CSV before copying.');
         saveDraft();
         write(copyKey, manifest);
@@ -56,8 +58,14 @@
         renderDimensionUnit(draft.unit);
         setManualRows(draft.rows);
         csvEditor.value = draft.csv;
-        if (draft.mode === 'csv') setCsvMode('Your single-container CSV draft was restored.');
-        feedback.textContent = 'Your single-container cargo draft was restored. Plan again to get results.';
+        if (draft.mode === 'csv') setCsvMode('Your single-container CSV draft was restored.',
+          typeof draft.selectedCsv==='string'?draft.selectedCsv:draft.csv);
+        const road=draft.road;
+        const hasRoad=road&&typeof road.cap==='string'&&typeof road.reference==='string'&&(road.cap||road.reference||road.reconfirm===true);
+        if(hasRoad)restoreRoadDraft(road.cap,road.reference);
+        feedback.textContent = hasRoad
+          ? 'Single-container draft restored. Confirm or remove the road cap before packing.'
+          : 'Your single-container cargo draft was restored. Plan again to get results.';
       } catch (_) { feedback.textContent = 'This tab could not restore the saved cargo draft.'; }
     }
     return;

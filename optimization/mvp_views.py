@@ -298,6 +298,9 @@ def index(request):
         selected_container_id = request.POST.get("container_id", "20std").strip()
         context.update({"cargo_csv": source, "selected_container_id": selected_container_id,
                         "selected_profile": _selected_profile(selected_container_id)})
+        token = request.POST.get("manual_draft_token", "")
+        if re.fullmatch(r"[a-f0-9]{32}", token):
+            context["manual_draft_token"] = token
         custom_profile_json = request.POST.get("custom_profile_json", "")
         context["custom_profile_json"] = custom_profile_json
         context["allocation_json"] = request.POST.get("allocation_json", "")

@@ -28,6 +28,7 @@ function page(storage, search, {single=false, result=false, blocked=false, confi
   unitLabels.forEach(label=>{label.textContent='mm';});
   const headings=['Length','Width','Height','Door width'].map(text=>({textContent:text+' (mm)',dataset:{dimensionHeading:text}}));
   const prompts=[];
+  const roadCap=control(),roadRef=control(),roadConfirm={checked:false};
   if(button) button.dataset.destination='/multi/?from=single';
   const context={
     document:{
@@ -43,10 +44,11 @@ function page(storage, search, {single=false, result=false, blocked=false, confi
     sessionStorage:{getItem(key){return storage.get(key)??null;},setItem(key,value){if(blocked)throw Error('blocked');storage.set(key,value);}},
     URLSearchParams, TextEncoder, Event, rowBody:{rows:[{querySelector:()=>({value:'OWN'})}]}, columns:['item_id'], booleanColumns:[],
     sourceMode:mode, dimensionUnit:unit, csvEditor:csv, manualCsv:()=>'item_id\nOWN\n', setManualRows:rows=>{restored=rows;unitAtRowRestore=unit.value;}, labelCargoRows:()=>{},
-    setCsvMode:()=>{},
+    setCsvMode:()=>{}, packingCsv:()=>'item_id\nOWN\n', activeCsv:'', roadCap,roadRef,restoredRoadCap:false,
+    restoreRoadDraft(cap,reference){roadCap.value=cap;roadRef.value=reference;roadConfirm.checked=false;},
   };
   vm.runInNewContext(section+script,context);
-  return {button, feedback, csv, link, unit, fields, assigned:()=>assigned, restored:()=>restored, unitAtRowRestore:()=>unitAtRowRestore, unitLabels, headings, prompts};
+  return {button, feedback, csv, link, unit, fields, assigned:()=>assigned, restored:()=>restored, unitAtRowRestore:()=>unitAtRowRestore, unitLabels, headings, prompts, roadCap,roadRef,roadConfirm};
 }
 test('explicit copy keeps the source draft and restores receiver without submitting',()=>{
   const storage=new Map();
@@ -132,4 +134,22 @@ test('multi round trip restores only allowlisted options alongside its own manif
   assert.equal(canceled.fields.container_id.value,'40hc');
   assert.equal(canceled.fields.max_containers.value,'4');
   assert.equal(canceled.fields.packing_watch.checked,true);
+});
+
+test('a single road cap survives either route back, without copying into multi or restoring confirmation',()=>{
+  for(const viaCopy of [false,true]){
+    const storage=new Map();
+    const single=page(storage,'',{single:true});
+    single.roadCap.value='9000';single.roadRef.value='Synthetic route check';single.roadConfirm.checked=true;
+    viaCopy?single.button.click():single.link.click({...click});
+    assert.ok(!String(storage.get('cargo-fit-multi-copy-v1')).includes('9000'));
+    const multi=page(storage,viaCopy?'?from=single':'?restore=multi');
+    multi.link.click({...click});
+    assert.ok(!storage.get('cargo-fit-multi-draft-v2').includes('Synthetic route check'));
+    const returned=page(storage,'?restore=single',{single:true});
+    assert.equal(returned.roadCap.value,'9000');
+    assert.equal(returned.roadRef.value,'Synthetic route check');
+    assert.equal(returned.roadConfirm.checked,false);
+    assert.match(returned.feedback.textContent,/Confirm or remove the road cap/);
+  }
 });
