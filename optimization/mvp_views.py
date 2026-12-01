@@ -5,6 +5,7 @@ import io
 import json
 import re
 import threading
+from copy import deepcopy
 from decimal import Decimal
 
 from django.conf import settings
@@ -118,13 +119,97 @@ def _with_unverified_floor_checks(result):
     return result
 
 
-def _pack_source(source, container_id="20std", custom_profile=None, allocation=None, allowances=None):
+ROAD_CAP_NOTICE = (
+    "User-supplied net cargo cap for the road leg. This app does not verify its source "
+    "or certify route, vehicle, axle, floor, or legal limits. It never increases the equipment payload rating."
+)
+
+
+def _road_cap_data(data):
+    raw = data.get("road_cargo_cap_kg", "").strip()
+    reference = data.get("road_cap_reference", "").strip()
+    if not raw and not reference:
+        return None
+    if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,3})?", raw):
+        raise ValueError("Enter a road cargo cap in kg with up to three decimal places.")
+    amount = Decimal(raw)
+    if not 0 < amount <= 1_000_000:
+        raise ValueError("The road cargo cap must be positive and at most 1,000,000 kg.")
+    if not reference or len(reference) > 200 or not reference.isprintable():
+        raise ValueError("Include a road cargo cap source reference of at most 200 printable characters.")
+    if data.get("road_cap_confirmed") != "yes":
+        raise ValueError("Confirm that you checked the net cargo cap for the intended road leg.")
+    return amount, reference
+
+
+def _pack_source(source, container_id="20std", custom_profile=None, allocation=None, allowances=None, road_cap=None):
     if _source_too_large(source):
         raise ValueError("CSV is too large. Keep uploads under 256 KiB.")
     if container_id not in CONTAINERS and container_id != "custom_dry":
         raise ValueError("Select one of the listed container profile examples.")
     from .allowances import pack_with_allowances
-    return _with_unverified_floor_checks(pack_with_allowances(parse_csv(source), container_id=container_id, custom_profile=custom_profile, allocation=allocation, allowances=allowances))
+    items = parse_csv(source)
+    options = dict(container_id=container_id, custom_profile=custom_profile, allocation=allocation, allowances=allowances)
+    if road_cap is None:
+        result = pack_with_allowances(items, **options)
+        rating = result["container"]["max_payload_kg"]
+        result["road_payload"] = {
+            "container_rating_kg": rating,
+            "user_cap_kg": None,
+            "effective_cap_kg": rating,
+            "binding": False,
+            "reference": "",
+            "source_status": "not_supplied",
+            "notice": "No road cargo cap supplied. Road suitability, vehicle and axle limits are unverified.",
+        }
+        return _with_unverified_floor_checks(result)
+
+    if allocation is not None:
+        raise ValueError("The road cargo cap cannot be combined with customer allocations in the single planner.")
+    if container_id == "custom_dry":
+        raise ValueError("The road leg cap is available for the named ISO container profiles only. Road freight bodies require separate vehicle-specific planning.")
+    profile = CONTAINERS[container_id]
+    user_cap, reference = road_cap
+    rating = Decimal(str(profile["max_payload_kg"]))
+    effective = min(rating, user_cap)
+    if effective < rating:
+        # Apply a smaller payload to the same geometry during the solver call.
+        # The original equipment ID, rating, and provenance remain authoritative.
+        bounded = {
+            "name": profile["name"],
+            "inside_mm": deepcopy(profile["inside_mm"]),
+            "door_mm": deepcopy(profile["door_mm"]),
+            "max_payload_kg": float(effective),
+            "dimensions_source": {"kind": "user_measurement", "reference": "Internal road-cap computation only"},
+        }
+        options.update(container_id="custom_dry", custom_profile=bounded)
+    result = pack_with_allowances(items, **options)
+    if effective < rating:
+        result["container"] = deepcopy(profile)
+        for item in result["unplaced"]:
+            if item["reason"] == "payload_limit" and Decimal(str(item["weight_kg"])) <= rating:
+                item["reason"] = "road_cargo_cap"
+    result["road_payload"] = {
+        "container_rating_kg": profile["max_payload_kg"],
+        "user_cap_kg": float(user_cap),
+        "effective_cap_kg": float(effective),
+        "binding": effective < rating,
+        "reference": reference,
+        "source_status": "user_confirmed_not_independently_verified",
+        "notice": ROAD_CAP_NOTICE,
+    }
+    return _with_unverified_floor_checks(result)
+
+
+def _road_csv_snapshot(result):
+    road = result.get("road_payload", {})
+    return {
+        "road_cargo_cap_kg": road.get("user_cap_kg", ""),
+        "road_cap_source_status": road.get("source_status", "not_supplied"),
+        "effective_payload_cap_kg": road.get("effective_cap_kg", result["container"]["max_payload_kg"]),
+        "road_cap_reference": road.get("reference", ""),
+        "road_cap_notice": road.get("notice", ""),
+    }
 
 
 def _shipment_data(data):
@@ -200,6 +285,9 @@ def index(request):
         "allocation_json": "",
         "allowances_json": "",
         "custom_selected": False,
+        "road_cargo_cap_kg": "",
+        "road_cap_reference": "",
+        "road_cap_confirmed": False,
     }
     if request.method == "GET" and sample_mode:
         # Seed only a separate sample workspace. Never substitute for submitted cargo.
@@ -215,6 +303,9 @@ def index(request):
         context["allocation_json"] = request.POST.get("allocation_json", "")
         context["allowances_json"] = request.POST.get("allowances_json", "")
         context["custom_selected"] = selected_container_id == "custom_dry"
+        context["road_cargo_cap_kg"] = request.POST.get("road_cargo_cap_kg", "")
+        context["road_cap_reference"] = request.POST.get("road_cap_reference", "")
+        context["road_cap_confirmed"] = request.POST.get("road_cap_confirmed") == "yes"
         try:
             shipment = _shipment_data(request.POST)
             quote = quote_fields(request.POST)
@@ -239,7 +330,7 @@ def index(request):
             items = parse_csv(source)
             if selected_container_id not in CONTAINERS and selected_container_id != "custom_dry":
                 raise ValueError("Select one of the listed container profile examples.")
-            result = _pack_source(source, selected_container_id, custom_profile, _allocation_data(request.POST), _allowances_data(request.POST))
+            result = _pack_source(source, selected_container_id, custom_profile, _allocation_data(request.POST), _allowances_data(request.POST), _road_cap_data(request.POST))
             result["pricing"] = estimate(result, shipment, quote)
         except CsvValidationError as exc:
             context.update({
@@ -267,7 +358,7 @@ def index(request):
                 "remaining_weight_display": _format_kg(_weight_sum(result["unplaced"])),
                 "container_volume_m3": container_volume,
                 "nominal_volume_remaining_m3": max(0.0, container_volume - result["totals"]["placed_volume_m3"]),
-                "payload_remaining_kg": max(0.0, result["container"]["max_payload_kg"] - result["totals"]["placed_weight_kg"]),
+                "payload_remaining_kg": max(0.0, result["road_payload"]["effective_cap_kg"] - result["totals"]["placed_weight_kg"]),
                 "payload_utilization_pct": result["totals"]["placed_weight_kg"] / result["container"]["max_payload_kg"] * 100,
                 "volume_utilization_pct": result["totals"]["placed_volume_m3"] / container_volume * 100,
             })
@@ -285,7 +376,7 @@ def _export_result(data):
     shipment = _shipment_data(data)
     custom = _custom_profile_data(data, container_id)
     result = _pack_source(data.get("cargo_csv", ""), container_id, custom,
-                          _allocation_data(data), _allowances_data(data))
+                          _allocation_data(data), _allowances_data(data), _road_cap_data(data))
     result = _apply_manual_snapshot(result, data)
     result["pricing"] = estimate(result, shipment, quote_fields(data))
     result["shipment"] = shipment
@@ -313,7 +404,7 @@ def export_csv(request):
             "container_family", "container_type", "container_status", "profile_notice",
             "profile_length_mm", "profile_width_mm", "profile_height_mm", "door_width_mm",
             "door_height_mm", "payload_limit_kg", "profile_source_url", "profile_source_checked",
-            "dimensions_source_kind", "dimensions_source_reference", "whole_load_cost_estimate", "cost_currency", "cost_status", *SHIPMENT_FIELDS.keys(), "hs_code",
+            "dimensions_source_kind", "dimensions_source_reference", "whole_load_cost_estimate", "cost_currency", "cost_status", *SHIPMENT_FIELDS.keys(), "hs_code", "road_cargo_cap_kg", "effective_payload_cap_kg", "road_cap_reference", "road_cap_source_status", "road_cap_notice",
         ]
         writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -335,6 +426,7 @@ def export_csv(request):
             "door_width_mm": profile["door_mm"]["width"],
             "door_height_mm": profile["door_mm"]["height"],
             "payload_limit_kg": profile["max_payload_kg"],
+            **_road_csv_snapshot(result),
             "profile_source_url": profile["source_url"],
             "profile_source_checked": profile["source_checked"],
             "container_family": profile.get("family", "freight_container"),
@@ -386,7 +478,7 @@ def export_quotes(request):
         output = io.StringIO(newline="")
         fields = ("container_id", "placed_count", "whole_load_cost_estimate",
                   "cost_currency", "cost_status", "quote_json", "pricing_notice",
-                  "pricing_reason", *SHIPMENT_FIELDS)
+                  "pricing_reason", *SHIPMENT_FIELDS, "payload_limit_kg", "road_cargo_cap_kg", "effective_payload_cap_kg", "road_cap_reference", "road_cap_source_status", "road_cap_notice")
         writer = csv.DictWriter(output, fieldnames=fields)
         writer.writeheader()
         writer.writerow(_safe_csv_row({
@@ -398,6 +490,8 @@ def export_quotes(request):
             "quote_json": json.dumps(pricing["quote"], ensure_ascii=False),
             "pricing_notice": pricing["notice"],
             "pricing_reason": pricing["reason"],
+            "payload_limit_kg": result["container"]["max_payload_kg"],
+            **_road_csv_snapshot(result),
             **shipment,
         }))
         response = HttpResponse(output.getvalue(), content_type="text/csv; charset=utf-8")
@@ -530,7 +624,7 @@ def validate_layout(request):
     try:
         container_id = request.POST.get("container_id", "20std").strip()
         custom = _custom_profile_data(request.POST, container_id)
-        result = _pack_source(request.POST.get("cargo_csv", ""), container_id, custom, _allocation_data(request.POST), _allowances_data(request.POST))
+        result = _pack_source(request.POST.get("cargo_csv", ""), container_id, custom, _allocation_data(request.POST), _allowances_data(request.POST), _road_cap_data(request.POST))
         if not request.POST.get("manual_layout_json"):
             raise ValueError("Provide a complete manual layout snapshot.")
         result = _apply_manual_snapshot(result, request.POST)
