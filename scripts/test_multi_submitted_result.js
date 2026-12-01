@@ -161,3 +161,36 @@ test('failed comparison stays keyboard-focusable and blocks repeated activation 
   await view.run();
   assert.equal(saves, 2);
 });
+
+test('mode switches keep optional freight disclosure state and clear hidden road confirmation', () => {
+  const template=readFileSync(path.join(__dirname,'../optimization/templates/optimization/multi.html'),'utf8');
+  const laneScript=[...template.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .map(match=>match[1]).find(body=>body.includes('function showMode()'));
+  const fields={mix_cost_scope:{value:'road'},mix_currency:{value:'USD'},
+    sea_display_currency:{value:'USD'},road_quote_rate_currency:{value:'TRY'},
+    road_quote_currency_confirm:{checked:true}};
+  const groups=['road','sea','both'].map(laneScope=>({dataset:{laneScope}}));
+  const review={hidden:false};
+  let focused=false, click, change;
+  const details={tagName:'DETAILS',open:false,querySelector:()=>({focus(){focused=true;}})};
+  const form={elements:{namedItem:key=>fields[key]},addEventListener(type,callback){if(type==='change') change=callback;},
+    querySelectorAll:selector=>selector==='[data-lane-scope]'?groups:[{value:'18000'}]};
+  const document={
+    getElementById:id=>({'multi-plan-form':form,'lane-costs':details,'road-currency-review':review})[id],
+    querySelectorAll:()=>[{hash:'#lane-costs',addEventListener(type,callback){click=callback;}}],
+  };
+  runInNewContext(laneScript,{document});
+  const select=value=>{fields.mix_cost_scope.value=value;change({target:{name:'mix_cost_scope'}});};
+  select('sea');
+  assert.equal(details.open,false);
+  assert.deepEqual(groups.map(group=>group.hidden),[true,false,true]);
+  assert.equal(review.hidden,true);
+  assert.equal(fields.road_quote_currency_confirm.checked,false);
+  click({preventDefault(){}});
+  assert.equal(details.open,true);
+  assert.equal(focused,true);
+  select('both');
+  assert.equal(details.open,true);
+  assert.deepEqual(groups.map(group=>group.hidden),[false,false,false]);
+  assert.equal(review.hidden,false);
+});

@@ -6,7 +6,7 @@ import re
 import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
-from collections import Counter
+from collections import defaultdict
 
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -139,7 +139,8 @@ def _location_key(value):
 def _lane_pricing(data,catalog,*,fetch_ecb=True):
     enabled = data.get('lane_pricing')=='yes'
     rates,currency,scope,reference,legs = _trip_costs(data,catalog)
-    meta = {'currency':('USD' if scope=='sea' else currency),'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled}
+    meta = {'currency':('USD' if scope=='sea' else currency),'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled,
+            'road_rates_entered':any(leg=='road' for leg,_ in legs)}
     if not enabled:
         # Old one-leg submissions remain valid; without locations there is no combined itinerary.
         return ({} if scope=='both' else rates),legs,meta,{}
@@ -402,6 +403,13 @@ def _plan(data, *, fetch_ecb=True):
     result['is_lane_example'] = data.get('lane_example')=='yes'
     single._with_unverified_floor_checks(result)
     result['shipment'] = shipment
+    totals = result['totals']
+    result['freight_cargo_coverage'] = {
+        'placed_units': totals['placed_count'],
+        'total_units': totals['input_count'],
+        'excluded_units': totals['unplaced_count'],
+        'status': 'placed_cargo_only' if totals['unplaced_count'] else 'all_cargo_placed',
+    }
     result['remaining_replan_count'] = sum(
         item['reason'] not in ('manual_compliance_hold','temperature_control_manual_hold') for item in result['unplaced'])
     if result['planning'].get('equipment_mode'):
@@ -449,8 +457,6 @@ def _context(data=None):
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
         snapshot.update({field: data.get(field, snapshot[field]) for field in SNAPSHOT_FIELDS})
-    if not snapshot['road_quote_rate_currency'] and any(snapshot[key] for key in COST_FIELDS if key.startswith('cost_road_')):
-        snapshot['road_quote_rate_currency'] = snapshot['mix_currency']
     measured = [
         [{'name':f'box_{n}_{k}', 'label':label, 'value':snapshot[f'box_{n}_{k}'],
           'numeric':k not in ('name','reference')} for k,label in MEASURED_LABELS.items()]
@@ -528,6 +534,7 @@ def index(request):
                 sea_display_currency='JPY',sea_display_per_usd='150',cost_sea_20std='1100',cost_sea_40std='',
                 road_pickup='',road_delivery='',mix_currency='',cost_road_40std='',road_local_per_usd='',
                 lane_transfer_direction='',lane_transfer_confirmed='')
+        context['snapshot']['road_quote_rate_currency'] = context['snapshot']['mix_currency']
         context = _context(context['snapshot'])
     status = 200
     if request.method == 'POST':
@@ -536,11 +543,12 @@ def index(request):
         try:
             context['result'] = _plan(request.POST)
             saved = context['snapshot']
-            if any(saved[key] for key in COST_FIELDS if key.startswith('cost_road_')):
-                saved['road_quote_rate_currency'] = saved['mix_currency']
-            saved['road_quote_currency_confirm'] = ''
             planning = context['result']['planning']
-            saved['ecb_snapshot'] = planning.get('mix_pricing',{}).get('ecb_snapshot','')
+            price = planning.get('mix_pricing', {})
+            if price.get('lane_mode') and price.get('road_rates_entered'):
+                saved['road_quote_rate_currency'] = price['road_currency']
+            saved['road_quote_currency_confirm'] = ''
+            saved['ecb_snapshot'] = price.get('ecb_snapshot','')
             if planning.get('equipment_mode'):
                 context['mix_slots'] = [
                     {'field': field,'selected': selected}
@@ -571,14 +579,19 @@ def _export(request, kind):
             fields = (*CSV_HEADERS, *OPTIONAL_CSV_HEADERS)
             writer = csv.DictWriter(output, fieldnames=fields)
             writer.writeheader()
-            counts = Counter(item['source_item_id'] for item in result['unplaced']
-                             if item['reason'] not in ('manual_compliance_hold','temperature_control_manual_hold'))
+            remaining = defaultdict(list)
+            for item in result['unplaced']:
+                if item['reason'] not in ('manual_compliance_hold','temperature_control_manual_hold'):
+                    remaining[item['source_item_id']].append(int(item['item_id'].rsplit('-', 1)[1]))
             for item in parse_csv(request.POST.get('cargo_csv','')):
                 source = item['source_item_id']
-                if source not in counts:
+                if source not in remaining:
                     continue
+                indices = remaining.pop(source)
                 row = {key:item.get(key) for key in fields}
-                row.update(item_id=source,quantity=counts.pop(source))
+                # Quote literal leading apostrophes distinctly from formula escaping.
+                row.update(item_id="'"+source if source.startswith("'") else source,
+                           quantity=len(indices),unit_indices='|'.join(map(str, sorted(indices))))
                 writer.writerow(single._safe_csv_row(row))
             content = output.getvalue()
             mime = 'text/csv; charset=utf-8'
@@ -595,9 +608,15 @@ def _export(request, kind):
                     'sea_departure','sea_arrival','transfer_confirmed','transfer_direction','transfer_point',
                     'road_currency','road_amount','road_usd','sea_usd','sea_display_currency','sea_display_amount',
                     'combined_usd','exchange_rate_date','road_fx_source','road_fx_date','road_fx_units_per_usd',
-                    'sea_fx_source','sea_fx_date','sea_fx_units_per_usd','quote_source','notice')
+                    'sea_fx_source','sea_fx_date','sea_fx_units_per_usd','quote_source',
+                    'placed_units','total_units','excluded_units','cargo_coverage','notice')
             writer=csv.DictWriter(out,fieldnames=fields)
             writer.writeheader()
+            coverage = result['freight_cargo_coverage']
+            coverage_notice = (
+                f" Placed cargo only: {coverage['placed_units']} of {coverage['total_units']} units; full shipment not priced."
+                if coverage['excluded_units'] else ''
+            )
             for load in result['loads']:
                 legs=load.get('planning_trip_costs',{})
                 road,sea=legs.get('road',{}),legs.get('sea',{})
@@ -612,8 +631,10 @@ def _export(request, kind):
                     'exchange_rate_date':meta.get('fx_date'),'quote_source':meta.get('reference'),
                     'road_fx_source':fs.get('road',{}).get('source'),'road_fx_date':fs.get('road',{}).get('date'),'road_fx_units_per_usd':fs.get('road',{}).get('rate'),
                     'sea_fx_source':fs.get('sea',{}).get('source'),'sea_fx_date':fs.get('sea',{}).get('date'),'sea_fx_units_per_usd':fs.get('sea',{}).get('rate'),
+                    **{key:coverage[key] for key in ('placed_units','total_units','excluded_units')},
+                    'cargo_coverage':coverage['status'],
                     'notice':('Illustrative example, not a carrier quote.' if result['is_lane_example'] else
-                              'User-entered planning estimate. Verify charges and validity with your carrier or forwarder.'),
+                              'User-entered planning estimate. Verify charges and validity with your carrier or forwarder.')+coverage_notice,
                 }))
             content,mime=out.getvalue(),'text/csv; charset=utf-8'
         elif kind == 'quotes':

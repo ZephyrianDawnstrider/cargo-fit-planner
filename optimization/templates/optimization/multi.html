@@ -38,7 +38,7 @@
 <label><input type="radio" name="mix_cost_scope" value="sea"{% if snapshot.mix_cost_scope == 'sea' %} checked{% endif %}> Sea</label>
 <label><input type="radio" name="mix_cost_scope" value="both"{% if snapshot.mix_cost_scope == 'both' %} checked{% endif %}> Both</label>
 </fieldset>
-<p class="muted">You can still plan the load without entering freight prices.</p>
+<p class="muted">You can plan without prices. To add a quote, open <a href="#lane-costs" data-rate-field>Freight rates for this mode</a> below.</p>
 <h3>Add cargo</h3>
 <p class="muted">Paste your cargo CSV here or copy item rows from the single-container planner. Need a file format? Use the <a href="{% url 'cargo-template' %}">cargo template</a>. Enter cargo dimensions in whole millimetres under the <code>_mm</code> headings and weights in kilograms. Use the outside dimensions and total weight of each box, crate or loaded pallet, including its packaging. To place cargo above an item, mark it stackable and provide a positive maximum supported weight and the rating source. Limits: 256 KiB, 100 rows and 100 individual items. Cargo, equipment choice, container limit and the packing trial setting stay in this tab when you switch planners. Measured profiles, allowances, shipment details and quotes are not saved for return. Drafts are not saved to an application database or sent to a tracking provider.</p>
 <p class="muted" id="planner-draft-feedback" role="status"></p><label>Cargo CSV<textarea name="cargo_csv" id="multi-copy-csv" rows="12" required spellcheck="false">{{ snapshot.cargo_csv }}</textarea></label>
@@ -149,6 +149,9 @@
 {% endif %}
 {% if price.lane_mode and price.rates_entered or price.lane_mode and price.has_locations %}
 <h3>Lane planning estimates</h3>
+{% if result.freight_cargo_coverage.excluded_units %}
+<p class="notice"><strong>Placed cargo only: {{ result.freight_cargo_coverage.placed_units }} of {{ result.freight_cargo_coverage.total_units }} units; full shipment not priced.</strong> Unplaced and held cargo are excluded.</p>
+{% endif %}
 {% if price.scope != 'road' and price.sea_departure and price.sea_arrival %}<p class="muted">Sea: {{ price.sea_departure }} → {{ price.sea_arrival }}.</p>{% endif %}
 {% if price.scope != 'sea' and price.road_pickup and price.road_delivery %}<p class="muted">Road: {{ price.road_pickup }} → {{ price.road_delivery }}.</p>{% endif %}
 {% if eff.leg_costs.sea %}
@@ -156,10 +159,10 @@
 {% if eff.leg_costs.road %}
 <p><strong>Road estimate: {{ eff.leg_costs.road.currency }} {{ eff.leg_costs.road.amount }}</strong>{% if eff.leg_costs.road.usd != None and eff.leg_costs.road.currency != 'USD' %} · USD {{ eff.leg_costs.road.usd }}{% elif eff.leg_costs.road.usd == None %} · Enter a dated exchange rate to show USD{% endif %}.</p>{% endif %}
 {% if price.scope == 'both' and eff.trip_cost != None %}<p><strong>Road + sea estimate: USD {{ eff.trip_cost }}</strong> · confirmed transfer: {{ price.transfer_point }}.</p>{% endif %}
-{% if eff.trip_cost == None %}<p><strong>Shipment total: not available</strong>. Full estimate unavailable{% if price.scope == 'both' and not price.transfer_confirmed %} · Confirm the road–sea transfer to combine the legs.{% else %} · One or more rates or conversions are missing.{% endif %} Cargo Fit does not fetch live freight rates.</p>{% elif price.scope != 'both' %}<p><strong>Shipment total ({{ price.scope }} only): {% if price.scope == 'sea' and eff.leg_costs.sea.amount != None %}{{ eff.leg_costs.sea.currency }} {{ eff.leg_costs.sea.amount }}{% else %}{{ price.currency }} {{ eff.trip_cost }}{% endif %}</strong>.</p>{% endif %}
+{% if eff.trip_cost == None %}<p><strong>{% if result.freight_cargo_coverage.excluded_units %}Placed-cargo estimate: not available{% else %}Shipment total: not available{% endif %}</strong>. Full estimate unavailable{% if price.scope == 'both' and not price.transfer_confirmed %} · Confirm the road–sea transfer to combine the legs.{% else %} · One or more rates or conversions are missing.{% endif %} Cargo Fit does not fetch live freight rates.</p>{% elif price.scope != 'both' %}<p><strong>{% if result.freight_cargo_coverage.excluded_units %}Placed-cargo total{% else %}Shipment total{% endif %} ({{ price.scope }} only): {% if price.scope == 'sea' and eff.leg_costs.sea.amount != None %}{{ eff.leg_costs.sea.currency }} {{ eff.leg_costs.sea.amount }}{% else %}{{ price.currency }} {{ eff.trip_cost }}{% endif %}</strong>.</p>{% endif %}
 {% if result.loads %}
 <div class="scroll" tabindex="0" aria-label="Container freight costs">
-<table><caption>Freight cost by container</caption>
+<table><caption>Freight cost by container{% if result.freight_cargo_coverage.excluded_units %} · Placed cargo only ({{ result.freight_cargo_coverage.placed_units }} of {{ result.freight_cargo_coverage.total_units }} units){% endif %}</caption>
 <thead><tr><th scope="col">Container</th>{% if price.scope != 'sea' %}<th scope="col">Road</th>{% endif %}{% if price.scope != 'road' %}<th scope="col">Sea</th>{% endif %}{% if price.scope == 'both' %}<th scope="col">Combined (USD)</th>{% endif %}</tr></thead>
 <tbody>{% for load in result.loads %}
 {% with road=load.planning_trip_costs.road sea=load.planning_trip_costs.sea %}
@@ -168,12 +171,16 @@
 {% if price.scope != 'road' %}<td>{% if sea %}{% if sea.amount != None %}{{ sea.currency }} {{ sea.amount }}{% if sea.currency != 'USD' %}<br><span class="muted">USD {{ sea.usd }}</span>{% endif %}{% else %}USD {{ sea.usd }}{% endif %}{% else %}<a data-rate-field href="#cost_sea_{{ load.equipment_key }}">Sea rate missing</a>{% endif %}</td>{% endif %}
 {% if price.scope == 'both' %}<td>{% if load.planning_trip_amount != None %}{{ load.planning_trip_amount }}{% else %}Not available{% endif %}</td>{% endif %}</tr>
 {% endwith %}{% endfor %}</tbody>
-<tfoot><tr><th scope="row">Leg subtotals / shipment total</th>
+<tfoot><tr><th scope="row">{% if result.freight_cargo_coverage.excluded_units %}Leg subtotals / placed-cargo total{% else %}Leg subtotals / shipment total{% endif %}</th>
 {% if price.scope != 'sea' %}<td>{% if eff.leg_costs.road %}{{ eff.leg_costs.road.currency }} {{ eff.leg_costs.road.amount }}{% elif eff.partial_leg_costs.road %}{{ eff.partial_leg_costs.road.currency }} {{ eff.partial_leg_costs.road.amount }}<br><span class="muted">Only {{ eff.partial_leg_costs.road.priced_count }} of {{ eff.partial_leg_costs.road.total_count }} priced</span>{% else %}Not available{% endif %}</td>{% endif %}
 {% if price.scope != 'road' %}<td>{% with subt=eff.leg_costs.sea|default:eff.partial_leg_costs.sea %}{% if subt %}{% if subt.amount != None %}{{ subt.currency }} {{ subt.amount }}{% else %}USD {{ subt.usd }}{% endif %}{% if subt.priced_count %}<br><span class="muted">Only {{ subt.priced_count }} of {{ subt.total_count }} priced</span>{% endif %}{% else %}Not available{% endif %}{% endwith %}</td>{% endif %}
 {% if price.scope == 'both' %}<td>{% if eff.trip_cost != None %}{{ eff.trip_cost }}{% else %}Not available{% endif %}</td>{% endif %}</tr></tfoot></table>
 </div>
 {% endif %}
+<div class="exports">
+{% if price.rates_entered and result.loads %}
+<form method="post" action="{% url 'multi-export-quotes' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button name="lane_only" value="yes">Export lane estimates CSV</button></form>{% endif %}
+</div>
 {% if price.fx_sources %}
 <ul aria-label="Exchange-rate sources">
 {% for leg,fx in price.fx_sources.items %}{% if leg in price.selected_legs and fx.date %}
@@ -231,15 +238,13 @@
 <p>{{ result.planning.notice }}</p><p class="muted">Why planning stopped: {{ planning_stop_text }} <span title="Planning stop code">({{ result.planning.stop_reason }})</span>. Candidate checks: {{ result.planning.candidate_checks_used }} / {{ result.planning.candidate_budget }} for the whole plan.</p>
 <div class="notice"><strong>Floor concentrated loads: UNVERIFIED · Forklift axle loads: UNVERIFIED</strong><p>{{ result.unverified_checks.notice }}</p><p>{{ result.special_handling_review.notice }}</p></div>
 {% if result.container %}<p>Equipment: {{ result.container.name }} · inside {{ result.container.inside_mm.length }} × {{ result.container.inside_mm.width }} × {{ result.container.inside_mm.height }} mm · payload {{ result.container.max_payload_kg }} kg. These are reference or unverified entered values; check actual equipment.</p>{% endif %}
-{% if result.pricing.status == 'estimate' %}<p><strong>Scoped carrier quote total: {{ result.pricing.currency }} {{ result.pricing.amount }}</strong></p>{% else %}<p><strong>Scoped carrier quote: not entered or not applicable</strong></p>{% endif %}<p>{{ result.pricing.notice }}</p>
+{% if result.pricing.status == 'estimate' %}<p><strong>Scoped carrier quote total{% if result.freight_cargo_coverage.excluded_units %} (placed cargo only){% endif %}: {{ result.pricing.currency }} {{ result.pricing.amount }}</strong></p>{% else %}<p><strong>Scoped carrier quote: not entered or not applicable</strong></p>{% endif %}<p>{{ result.pricing.notice }}</p>
 <div class="exports">
 <form method="post" action="{% url 'multi-export-json' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button>Export full plan JSON</button></form>
 <form method="post" action="{% url 'multi-export-csv' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button>Export assigned items CSV</button></form>
-<form method="post" action="{% url 'multi-export-quotes' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button>Export freight by container CSV (scoped carrier quote)</button></form>
-{% if result.planning.mix_pricing.lane_mode and result.planning.mix_pricing.rates_entered %}
-<form method="post" action="{% url 'multi-export-quotes' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button name="lane_only" value="yes">Export lane estimates CSV</button></form>{% endif %}
+{% if result.pricing.status == 'estimate' %}<form method="post" action="{% url 'multi-export-quotes' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button>Export freight by container CSV (scoped carrier quote)</button></form>{% endif %}
 </div>
-<p class="muted">The item CSV leaves freight amounts and quote details blank. The two pricing downloads are separate. Do not add them unless you have checked that their charges do not overlap. Held and remaining units are excluded from freight estimates.</p></section>
+<p class="muted">The item CSV leaves freight amounts and quote details blank. Lane estimates and scoped carrier quotes are separate. Do not add them unless you have checked that their charges do not overlap. Held and remaining units are excluded from freight estimates.</p></section>
 {% for load in result.loads %}<section class="panel"><h2>Container {{ load.load_number }} · {{ load.container.name }}</h2><p>{{ load.totals.placed_count }} units · {{ load.totals.placed_weight_kg }} kg · {{ load.totals.placed_volume_m3|floatformat:3 }} m³ measured gross cargo volume.</p>
 <p>Payload: {{ load.totals.placed_weight_kg }} / {{ load.capacity.payload_limit_kg }} kg ({{ load.capacity.payload_used_percent }}% used; {{ load.capacity.payload_remaining_kg }} kg remaining). Nominal volume: {{ load.totals.placed_volume_m3|floatformat:3 }} / {{ load.capacity.nominal_volume_m3|floatformat:3 }} m³ ({{ load.capacity.nominal_volume_used_percent }}% used; {{ load.capacity.nominal_volume_remaining_m3|floatformat:3 }} m³ remaining).</p><p class="muted">{{ load.capacity.notice }}</p>
 {% if load.pricing.status == 'estimate' %}<p>Scoped carrier quote: {{ load.pricing.currency }} {{ load.pricing.amount }}</p>{% else %}<p>Scoped carrier quote unavailable: {{ load.pricing.reason }}</p>{% endif %}
@@ -292,8 +297,8 @@
     const field=document.getElementById(link.hash.slice(1));
     if (!field) return;
     event.preventDefault();
-    for (let node=field.parentElement;node;node=node.parentElement) if(node.tagName==='DETAILS')node.open=true;
-    field.focus();
+    for (let node=field;node;node=node.parentElement) if(node.tagName==='DETAILS')node.open=true;
+    (field.tagName==='DETAILS' ? field.querySelector('summary') : field).focus();
   }));
   const form=document.getElementById('multi-plan-form');
   const scope = form.elements.namedItem('mix_cost_scope');
@@ -308,7 +313,7 @@
   form.addEventListener('change',event=>{
     if (event.target.name==='mix_cost_scope') {
       showMode();
-      document.getElementById('lane-costs').open=true;
+      if (scope.value==='sea') reconfirm.checked=false;
       updateReview();
     }
   });

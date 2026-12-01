@@ -42,7 +42,7 @@ CSV_HEADERS = (
 OPTIONAL_CSV_HEADERS = (
     "load_unit_type", "floor_only", "is_dg", "un_number", "imdg_class", "packing_group", "max_supported_load_kg", "stacking_rating_source",
     "requires_temperature_control", "temperature_min_c", "temperature_max_c", "handling_source", "dg_declaration_reference",
-    "hs_code",
+    "hs_code", "unit_indices",
 )
 LOAD_UNIT_TYPES = {"carton_crate", "palletized", "drum_roll"}
 MAX_CSV_BYTES = 1_000_000
@@ -187,6 +187,11 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
             if None in row:
                 add_error(row_number, "columns", "too many columns")
             source_id = (row.get("item_id") or "").strip()
+            raw_indices = (row.get("unit_indices") or "").strip()
+            # The remaining-cargo CSV protects IDs from spreadsheet formula evaluation.
+            # Decode one escape only in rows with explicit unit indices.
+            if raw_indices and source_id.startswith("'") and source_id[1:2] in ("'", "=", "+", "-", "@"):
+                source_id = source_id[1:]
             name = (row.get("name") or "").strip()
             if not source_id:
                 add_error(row_number, "item_id", "required value is blank")
@@ -308,7 +313,17 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
                          and not any(len(value) > 16 for value in dg_metadata.values()))
             if not valid:
                 continue
-            for unit_index in range(1, quantity + 1):
+            unit_indices = range(1, quantity + 1)
+            if raw_indices:
+                parts = raw_indices.split("|", MAX_UNITS)
+                if len(parts) != quantity or any(not re.fullmatch(r"[1-9][0-9]{0,2}", part) for part in parts):
+                    add_error(row_number, "unit_indices", "use one positive original unit number per unit, separated by |")
+                    continue
+                unit_indices = [int(part) for part in parts]
+                if len(set(unit_indices)) != quantity or max(unit_indices) > MAX_UNITS:
+                    add_error(row_number, "unit_indices", f"must be unique numbers from 1 to {MAX_UNITS}")
+                    continue
+            for unit_index in unit_indices:
                 expanded.append({
                     "item_id": f"{source_id}-{unit_index:03d}",
                     "source_item_id": source_id,
