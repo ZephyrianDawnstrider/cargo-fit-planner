@@ -551,3 +551,43 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertContains(outage,'ECB reference unavailable')
         self.assertContains(outage,'Road estimate: INR 80000.00')
         self.assertContains(outage,'Shipment total: not available')
+
+    def test_scope_first_modes_and_three_isolated_examples(self):
+        from html.parser import HTMLParser
+        class Controls(HTMLParser):
+            tags=[]
+            def handle_starttag(self,tag,attrs):
+                self.tags.append((tag,dict(attrs)))
+        blank=self.client.get('/multi/')
+        text=blank.content.decode()
+        self.assertLess(text.index('Shipment mode'),text.index('Cargo CSV'))
+        self.assertContains(blank,'?demo=lanes-road')
+        self.assertContains(blank,'?demo=lanes-sea')
+        for demo,scope,leg,amount in (
+            ('lanes-road','road','road','18000.00'),
+            ('lanes-sea','sea','sea','165000.00'),
+            ('lanes','both','sea','2500.25'),
+        ):
+            response=self.client.get(f'/multi/?demo={demo}')
+            data=response.context['snapshot']
+            self.assertEqual(data['mix_cost_scope'],scope)
+            controls=Controls();controls.tags=[];controls.feed(response.content.decode())
+            for _,attrs in controls.tags:
+                group=attrs.get('data-lane-scope')
+                if group:
+                    self.assertEqual('hidden' in attrs,scope!='both' and group!=scope)
+            result=self.client.post('/multi/',data)
+            self.assertEqual(result.context['result']['planning']['efficiency']['leg_costs'][leg]['amount'],amount)
+            self.assertEqual(result.context['result']['planning']['mix_pricing']['provenance'],'illustrative_example')
+            self.assertContains(result,'Start a blank shipment')
+        self.assertEqual(blank.context['snapshot']['road_pickup'],'')
+
+    def test_inactive_lane_bad_inputs_do_not_block_selected_quote(self):
+        road=self.client.get('/multi/?demo=lanes-road').context['snapshot']
+        sea=self.client.get('/multi/?demo=lanes-sea').context['snapshot']
+        response=self.client.post('/multi/',{**road,'cost_sea_20std':'unfinished','sea_display_currency':'??','sea_display_per_usd':'incomplete'})
+        self.assertContains(response,'Road estimate: TRY 18000.00')
+        self.assertEqual(response.context['snapshot']['cost_sea_20std'],'unfinished')
+        response=self.client.post('/multi/',{**sea,'cost_road_20std':'unfinished','mix_currency':'??','road_local_per_usd':'garbage'})
+        self.assertContains(response,'Sea estimate: JPY 165000.00')
+        self.assertEqual(response.context['snapshot']['cost_road_20std'],'unfinished')

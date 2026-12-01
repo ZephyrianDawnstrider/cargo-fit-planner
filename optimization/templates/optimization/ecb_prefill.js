@@ -8,7 +8,8 @@
   ].map(leg=>({...leg,field:document.getElementById(leg.name),status:document.getElementById(leg.leg+'-fx-prefill'),auto:false,revision:0}));
 
   const currency=leg=>leg.code.value.trim().toUpperCase();
-  const eligible=leg=>mode.value==='ecb' && /^[A-Z]{3}$/.test(currency(leg)) && currency(leg)!=='USD';
+  const scope=()=>form.elements?.namedItem('mix_cost_scope')?.value||'both';
+  const eligible=leg=>(scope()==='both'||scope()===leg.leg) && mode.value==='ecb' && /^[A-Z]{3}$/.test(currency(leg)) && currency(leg)!=='USD';
   let pending=null;
   function rates() {
     if (!pending) {
@@ -77,6 +78,13 @@
       prefill(leg);
     });
   }
+  form.addEventListener('change',event=>{
+    if (event.target.name==='mix_cost_scope') for (const leg of legs) {
+      leg.revision++;
+      if (!eligible(leg)) clear(leg);
+      else prefill(leg);
+    }
+  });
   mode.addEventListener('change',()=>{
     if (mode.value!=='ecb') token.value='';
     for (const leg of legs) {

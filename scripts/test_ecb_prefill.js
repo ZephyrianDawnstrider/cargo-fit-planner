@@ -19,7 +19,7 @@ function fixture() {
     'road-fx-prefill':control(),'sea-fx-prefill':control(),
   };
   const buttons=[control(),control()];
-  el['multi-plan-form']={querySelector:s=>buttons[s.includes('"road"')?0:1]};
+  el['multi-plan-form']={addEventListener(){},querySelector:s=>buttons[s.includes('"road"')?0:1]};
   let reply,fetches=0;
   const context={document:{getElementById:id=>el[id]}, queueMicrotask,Event,
     fetch(){fetches++;return new Promise(r=>{reply=()=>r({ok:true,json:async()=>({available:true,date:'2026-11-30',rates:{TRY:'40.00000000',EUR:'0.80000000'},snapshot:'signed'})});});}};

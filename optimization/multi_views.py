@@ -106,13 +106,14 @@ def _trip_costs(data,catalog):
     if scope not in ('road','sea','both'):
         raise ValueError('Select road, sea, or both for the planning cost comparison.')
     currency = data.get('mix_currency','').strip().upper()
-    if currency and not re.fullmatch(r'[A-Z]{3}',currency):
+    if scope!='sea' and currency and not re.fullmatch(r'[A-Z]{3}',currency):
         raise LaneInputError('Enter the three-letter billing currency from the road quote, such as TRY, EUR, USD or INR.','mix_currency')
     reference = data.get('mix_cost_reference','').strip()
     if len(reference)>160:
         raise ValueError('Planning rate reference must be at most 160 characters.')
+    selected_legs = ('road','sea') if scope == 'both' else (scope,)
     rates = {}
-    for leg in ('road','sea'):
+    for leg in selected_legs:
         for code in COST_CODES:
             raw = data.get(f'cost_{leg}_{code}','').strip()
             if not raw:
@@ -124,7 +125,6 @@ def _trip_costs(data,catalog):
             rates[leg,code] = int(Decimal(raw)*100)
     if scope in ('road','both') and any(leg=='road' for leg,_ in rates) and not currency:
         raise LaneInputError('Choose the billing currency from the road quote before using its rates.','mix_currency')
-    selected_legs = ('road','sea') if scope == 'both' else (scope,)
     combined = {code:sum(rates[leg,code] for leg in selected_legs)
                 for code in catalog if all((leg,code) in rates for leg in selected_legs)}
     return combined,currency,scope,reference,rates
@@ -147,22 +147,23 @@ def _lane_pricing(data,catalog,*,fetch_ecb=True):
     if scope in ('road','both') and previous and previous!=currency and any(leg=='road' for leg,_ in legs):
         if data.get('road_quote_currency_confirm')!='yes':
             raise LaneInputError('The road billing currency changed. Review your existing road amounts before using them in the new currency.','road_quote_currency_confirm')
-    for key in ('sea_departure','sea_arrival','road_pickup','road_delivery'):
-        value = data.get(key,'').strip()
-        if len(value)>100:
-            raise ValueError('Location names must be at most 100 characters.')
-        meta[key] = value
     selected = ('road','sea') if scope=='both' else (scope,)
     endpoints = {'road':('road_pickup','road_delivery'),'sea':('sea_departure','sea_arrival')}
+    for leg, keys in endpoints.items():
+        for key in keys:
+            value = data.get(key,'').strip() if leg in selected else ''
+            if len(value)>100:
+                raise LaneInputError('Location names must be at most 100 characters.',key)
+            meta[key] = value
     for leg,endpoint_keys in endpoints.items():
         values = [meta[k] for k in endpoint_keys]
         if leg in selected and any(a==leg for a,_ in legs) and (not all(values) or _location_key(values[0])==_location_key(values[1])):
             raise LaneInputError(f'Enter two distinct endpoints to use the {leg} rates.',
                                  next((key for key in endpoint_keys if not meta[key]),endpoint_keys[1]))
     sea_currency = data.get('sea_display_currency','').strip().upper() or 'USD'
-    if not re.fullmatch('[A-Z]{3}',sea_currency):
+    if 'sea' in selected and not re.fullmatch('[A-Z]{3}',sea_currency):
         raise LaneInputError('Sea display currency must be a three-letter code.','sea_display_currency')
-    chosen = {'road':currency, 'sea':sea_currency}
+    chosen = {'road':currency if 'road' in selected else '', 'sea':sea_currency if 'sea' in selected else ''}
     fx = {}
     for leg,key in (('road','road_local_per_usd'),('sea','sea_display_per_usd')):
         raw = data.get(key,'').strip()
@@ -463,7 +464,7 @@ def _context(data=None):
         for code in COST_CODES
     ]
     return {'snapshot': snapshot, 'profiles': CONTAINERS.values(), 'measured_forms':measured,
-            'cost_inputs':cost_inputs,'has_costs':any(snapshot[key] for key in (*COST_FIELDS, *LANE_FIELDS) if key not in ('lane_pricing','sea_display_currency')),
+            'cost_inputs':cost_inputs,'has_costs':any(snapshot[key] for key in (*COST_FIELDS, *LANE_FIELDS) if key not in ('lane_pricing','sea_display_currency','fx_mode','ecb_snapshot')),
             'has_measured':any(snapshot[field] for field in MEASURED_FIELDS),
             'quote_inputs': [{'key': key, 'label': label, 'limit': limit, 'value': snapshot[key]}
                              for key, (label, limit) in RATE_FIELDS.items()],
@@ -501,7 +502,8 @@ def index(request):
         writer.writerows(dict(row, quantity=1) for row in fixture(CASES[0][1]))
         context['snapshot'].update(cargo_csv=output.getvalue(), packing_watch='on',container_id='20std',max_containers='2')
         context['loading_demo'] = True
-    if request.method == 'GET' and request.GET.get('demo') == 'lanes':
+    demo=request.GET.get('demo')
+    if request.method=='GET' and demo in ('lanes','lanes-road','lanes-sea'):
         context['snapshot'].update(
             cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nDEMO,Example crate,10400,2300,2000,18500,1,false,fixed\n',
             container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',mix_currency='INR',fx_mode='manual',
@@ -510,6 +512,22 @@ def index(request):
             lane_transfer_direction='road_sea',lane_transfer_confirmed='yes',
             road_local_per_usd='80',lane_fx_date='2026-12-01',
             cost_road_40std='80000',cost_sea_40std='2500.25',mix_cost_reference='Synthetic example; not a market rate')
+        if demo=='lanes-road':
+            context['snapshot'].update(
+                container_id='20std',mix_cost_scope='road',
+                cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nROAD,Example crate,1400,900,800,350,4,false,fixed\n',
+                road_pickup='Ankara, Türkiye',road_delivery='Istanbul, Türkiye',mix_currency='TRY',
+                cost_road_20std='18000',cost_road_40std='',road_local_per_usd='40',
+                sea_departure='',sea_arrival='',cost_sea_40std='',
+                lane_transfer_direction='',lane_transfer_confirmed='')
+        elif demo=='lanes-sea':
+            context['snapshot'].update(
+                container_id='20std',mix_cost_scope='sea',
+                cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nSEA,Example crate,1100,800,900,180,10,false,fixed\n',
+                sea_departure='Yokohama, Japan',sea_arrival='Hamburg, Germany',
+                sea_display_currency='JPY',sea_display_per_usd='150',cost_sea_20std='1100',cost_sea_40std='',
+                road_pickup='',road_delivery='',mix_currency='',cost_road_40std='',road_local_per_usd='',
+                lane_transfer_direction='',lane_transfer_confirmed='')
         context = _context(context['snapshot'])
     status = 200
     if request.method == 'POST':
