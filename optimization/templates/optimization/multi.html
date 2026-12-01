@@ -52,7 +52,7 @@
 <input type="hidden" name="lane_pricing" value="yes">
 {% if snapshot.lane_example == 'yes' %}<input type="hidden" name="lane_example" value="yes">{% endif %}
 <p class="muted">Available for Automatic mix and fixed standard equipment. For a measured box, add its profile under Automatic mix to use lane rates.</p>
-<p>Set the lanes, then enter comparable carrier or forwarder rates per box. For road, you can enter an upper-budget estimate. A lane without a rate is unpriced, not free. Port suggestions are examples; enter any port or check the <a href="https://unece.org/trade/cefact/unlocode-code-list-country-and-territory" target="_blank" rel="noopener noreferrer">UNECE location code list</a>.</p>
+<p>Set the lanes, then enter comparable carrier or forwarder rates per box. Use the rate quoted for each equipment type. Here, rates are fixed per box; a separate scoped quote can use a per-tonne rate when the carrier quotes that way. A lane without a rate is unpriced, not free. Port suggestions are examples; enter any port or check the <a href="https://unece.org/trade/cefact/unlocode-code-list-country-and-territory" target="_blank" rel="noopener noreferrer">UNECE location code list</a>.</p>
 <div class="grid">
 <label>Sea departure port <input id="sea_departure" name="sea_departure" list="sea-port-examples" maxlength="100" value="{{ snapshot.sea_departure }}" placeholder="Port name or UN/LOCODE"></label>
 <label>Sea arrival port <input id="sea_arrival" name="sea_arrival" list="sea-port-examples" maxlength="100" value="{{ snapshot.sea_arrival }}" placeholder="Port name or UN/LOCODE"></label>
@@ -62,7 +62,11 @@
 </div>
 <div class="grid"><label>Compare costs for<select name="mix_cost_scope">
 <option value="road"{% if snapshot.mix_cost_scope == 'road' %} selected{% endif %}>Road only</option><option value="sea"{% if snapshot.mix_cost_scope == 'sea' %} selected{% endif %}>Sea only</option><option value="both"{% if snapshot.mix_cost_scope == 'both' %} selected{% endif %}>Road + sea</option>
-</select></label><label>Road quote currency<input id="mix_currency" name="mix_currency" maxlength="3" value="{{ snapshot.mix_currency }}"></label>
+</select></label><label>Road quote billing currency<input id="mix_currency" name="mix_currency" maxlength="3" list="freight-currency-examples" placeholder="Choose the quote currency" value="{{ snapshot.mix_currency }}"></label>
+<datalist id="freight-currency-examples"><option value="TRY"><option value="EUR"><option value="USD"><option value="INR"><option value="GBP"><option value="AED"><option value="SGD"></datalist>
+<input type="hidden" id="road_quote_rate_currency" name="road_quote_rate_currency" value="{{ snapshot.road_quote_rate_currency }}">
+<p id="road-currency-review"{% if not snapshot.road_quote_rate_currency or snapshot.road_quote_rate_currency == snapshot.mix_currency %} hidden{% endif %}><label><input id="road_quote_currency_confirm" name="road_quote_currency_confirm" style="width:auto" type="checkbox" value="yes"> I reviewed the road amounts and confirm they are quoted in the selected currency.</label></p>
+
 <label>Quote date, source and included charges<input name="mix_cost_reference" maxlength="160" value="{{ snapshot.mix_cost_reference }}"></label></div>
 <details{% if snapshot.lane_transfer_direction %} open{% endif %}><summary>Connect road and sea legs</summary>
 <p>Use the same port name or UN/LOCODE on both sides of the transfer. Otherwise both legs stay separate; no combined price is used.</p>
@@ -72,14 +76,14 @@
 </select></label></div>
 <p id="lane-transfer-rules">Road to sea: road delivery must match sea departure. Sea to road: sea arrival must match road pickup.</p>
 <label><input style="width:auto" type="checkbox" name="lane_transfer_confirmed" value="yes"{% if snapshot.lane_transfer_confirmed == 'yes' %} checked{% endif %}> I confirm these legs connect as part of the same shipment.</label></details>
-<div class="scroll" tabindex="0" aria-label="Costs by equipment"><table><thead><tr><th>Equipment</th><th>Road per box (local quotation currency)</th><th>Sea per box (USD)</th></tr></thead><tbody>{% for cost in cost_inputs %}
+<div class="scroll" tabindex="0" aria-label="Costs by equipment"><table><thead><tr><th>Equipment</th><th>Road per box (quote currency)</th><th>Sea per box (USD)</th></tr></thead><tbody>{% for cost in cost_inputs %}
 <tr><th scope="row">{{ cost.name }}</th><td><input id="{{ cost.road_key }}" name="{{ cost.road_key }}" value="{{ cost.road }}" inputmode="decimal" maxlength="15" aria-label="{{ cost.name }} road cost per box"></td><td><input id="{{ cost.sea_key }}" name="{{ cost.sea_key }}" value="{{ cost.sea }}" inputmode="decimal" maxlength="15" aria-label="{{ cost.name }} sea cost per box"></td></tr>
 {% endfor %}</tbody></table></div>
 <details{% if snapshot.road_local_per_usd or snapshot.sea_display_per_usd %} open{% endif %}><summary>Currency display and exchange rates</summary>
-<p>Sea displays in USD by default. For road, USD is shown alongside the local currency when you enter a dated exchange rate. Both legs require a conversion to be ranked together.</p>
+<p>Sea displays in USD by default. For road, use the currency the carrier quoted, even if it differs from the local currency. Enter a dated rate to also show USD; a USD quote needs no conversion. Changing currency clears the old exchange rate and asks you to review any existing road amounts. Both legs require a conversion to be ranked together.</p>
 <div class="grid">
 <label>Sea display currency <input id="sea_display_currency" name="sea_display_currency" maxlength="3" value="{{ snapshot.sea_display_currency }}"></label>
-<label>Road: local currency units per 1 USD <input id="road_local_per_usd" name="road_local_per_usd" inputmode="decimal" maxlength="18" value="{{ snapshot.road_local_per_usd }}"></label>
+<label>Road: quote currency units per 1 USD <input id="road_local_per_usd" name="road_local_per_usd" inputmode="decimal" maxlength="18" value="{{ snapshot.road_local_per_usd }}"></label>
 <label>Sea: display currency units per 1 USD <input id="sea_display_per_usd" name="sea_display_per_usd" inputmode="decimal" maxlength="18" value="{{ snapshot.sea_display_per_usd }}"></label>
 <label>Exchange rate date <input type="date" id="lane_fx_date" name="lane_fx_date" value="{{ snapshot.lane_fx_date }}"></label>
 </div><p class="muted">Select Plan containers to recalculate using the updated fields. Exchange rates are entered by you, not live.</p></details>
@@ -249,7 +253,28 @@
     field.focus();
   }));
   const form=document.getElementById('multi-plan-form');
-  form.addEventListener('input',event => {
+  const currency = form.elements.namedItem('mix_currency');
+  const selectedSea = form.elements.namedItem('sea_display_currency');
+  const bound = form.elements.namedItem('road_quote_rate_currency');
+  const reconfirm = form.elements.namedItem('road_quote_currency_confirm');
+  const review = document.getElementById('road-currency-review');
+  const code = el => el.value.trim().toUpperCase();
+  const existingRoad = () => [...form.querySelectorAll('[name^=cost_road_]')].some(el => el.value.trim());
+  let previousRoad = code(currency), previousSea = code(selectedSea);
+  form.addEventListener('input', event => {
+    if (event.target===currency && code(currency)!==previousRoad) {
+      if (!bound.value && existingRoad() && /^[A-Z]{3}$/.test(previousRoad)) bound.value=previousRoad;
+      if (previousRoad) form.elements.namedItem('road_local_per_usd').value='';
+      previousRoad=code(currency);
+      reconfirm.checked=false;
+    }
+    if (event.target===selectedSea && code(selectedSea)!==previousSea) {
+      if (previousSea) form.elements.namedItem('sea_display_per_usd').value='';
+      previousSea=code(selectedSea);
+    }
+    if (event.target===currency || event.target.matches('[name^=cost_road_]')) {
+      review.hidden=!(existingRoad() && code(bound) && code(currency)!==code(bound));
+    }
     if (event.target.matches('[name=sea_departure],[name=sea_arrival],[name=road_pickup],[name=road_delivery],[name=lane_transfer_direction]')) {
       form.elements.namedItem('lane_transfer_confirmed').checked=false;
     }

@@ -376,7 +376,7 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertEqual(self.client.post('/multi/',{**data,'cost_sea_measured_2':'100'}).status_code,400)
 
     def test_supplied_price_ratios_distinguish_equipment_mixes(self):
-        data={'container_id':'auto','max_containers':'3','mix_cost_scope':'road',
+        data={'container_id':'auto','max_containers':'3','mix_cost_scope':'road','mix_currency':'INR',
               'measured_equipment_json':json.dumps([
                   self.profile('Measured 9 ft example',2700),self.profile('Measured 18 ft example',5400)]),
               'cost_road_40std':'8000','cost_road_measured_1':'1000','cost_road_measured_2':'1600',
@@ -423,7 +423,7 @@ class AutomaticEquipmentTests(SimpleTestCase):
         blank=self.client.get('/multi/')
         for field in ('sea_departure','road_pickup','road_local_per_usd','cost_road_40std'):
             self.assertEqual(blank.context['snapshot'][field],'')
-        self.assertEqual(blank.context['snapshot']['mix_currency'],'INR')
+        self.assertEqual(blank.context['snapshot']['mix_currency'],'')
         self.assertEqual(blank.context['snapshot']['sea_display_currency'],'USD')
         sample=self.client.get('/multi/?demo=lanes')
         self.assertContains(sample,'Editable example')
@@ -471,3 +471,39 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertContains(missing,'href="#road_local_per_usd"')
         self.assertNotContains(missing,'href="#cost_sea_20std"')
         self.assertNotContains(missing,'Road + sea estimate:')
+
+    def test_road_quote_currency_is_explicit_and_equipment_specific(self):
+        data={'container_id':'40std','max_containers':'1','lane_pricing':'yes','mix_cost_scope':'road',
+              'road_pickup':'Ankara','road_delivery':'Istanbul','cost_road_20std':'20000','cost_road_40std':'30000',
+              'cargo_csv':self.header+'A,Example,5000,2200,2000,1000,1,false,fixed\n'}
+        response=self.client.post('/multi/',data)
+        self.assertContains(response,'href="#mix_currency"',status_code=400)
+        unpriced=self.client.post('/multi/',{**data,'cost_road_20std':'','cost_road_40std':''})
+        self.assertContains(unpriced,'Full estimate unavailable')
+        in_try=self.client.post('/multi/',{**data,'mix_currency':'TRY','road_local_per_usd':'40','lane_fx_date':'2026-12-01'})
+        self.assertContains(in_try,'Road estimate: TRY 30000.00')
+        self.assertContains(in_try,'USD 750.00')
+        self.assertContains(self.client.post('/multi/',{**data,'container_id':'20std','mix_currency':'EUR'}),
+                            'Road estimate: EUR 20000.00')
+        self.assertContains(self.client.post('/multi/',{**data,'mix_currency':'USD'}),'Road estimate: USD 30000.00')
+
+    def test_switching_currency_does_not_silently_relabel_existing_rates(self):
+        demo=self.client.get('/multi/?demo=lanes').context['snapshot']
+        self.assertEqual(demo['road_quote_rate_currency'],'INR')
+        switched={**demo,'mix_currency':'EUR','road_local_per_usd':'','mix_cost_scope':'road'}
+        self.assertContains(self.client.post('/multi/',switched),'href="#road_quote_currency_confirm"',status_code=400)
+        corrected=self.client.post('/multi/',{**switched,'road_quote_currency_confirm':'yes','cost_road_40std':'450'})
+        self.assertContains(corrected,'Road estimate: EUR 450.00')
+        self.assertNotContains(corrected,'USD 1000.00')
+        self.assertEqual(corrected.context['snapshot']['road_quote_rate_currency'],'EUR')
+
+    def test_one_equipment_quote_does_not_price_another_equipment(self):
+        data={'container_id':'40std','max_containers':'1','lane_pricing':'yes','mix_cost_scope':'road',
+              'road_pickup':'Ankara','road_delivery':'Istanbul','mix_currency':'EUR','cost_road_20std':'250',
+              'cargo_csv':self.header+'A,Example,5000,2200,2000,1000,1,false,fixed\n'}
+        page=self.client.post('/multi/',data)
+        self.assertContains(page,'href="#cost_road_40std"')
+        self.assertNotContains(page,'Road estimate: EUR 250.00')
+        exported=self.client.post('/multi/export/quotes/',{**data,'lane_only':'yes'})
+        row=next(csv.DictReader(io.StringIO(exported.content.decode())))
+        self.assertEqual((row['road_amount'],row['combined_usd']),('',''))

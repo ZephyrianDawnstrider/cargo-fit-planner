@@ -32,7 +32,8 @@ COST_FIELDS = tuple(f'cost_{leg}_{code}' for leg in ('road','sea') for code in C
 COST_SETTINGS = ('mix_currency', 'mix_cost_scope', 'mix_cost_reference')
 LANE_FIELDS = ('lane_pricing','sea_departure','sea_arrival','road_pickup','road_delivery',
                'sea_display_currency','road_local_per_usd','sea_display_per_usd','lane_fx_date',
-               'lane_transfer_direction','lane_transfer_confirmed','lane_example')
+               'lane_transfer_direction','lane_transfer_confirmed','lane_example',
+               'road_quote_rate_currency','road_quote_currency_confirm')
 SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS, *COST_FIELDS, *COST_SETTINGS, *LANE_FIELDS, 'mix_goal')
 
 
@@ -104,9 +105,9 @@ def _trip_costs(data,catalog):
     scope = data.get('mix_cost_scope','').strip() or 'road'
     if scope not in ('road','sea','both'):
         raise ValueError('Select road, sea, or both for the planning cost comparison.')
-    currency = data.get('mix_currency','').strip().upper() or 'INR'
-    if not re.fullmatch(r'[A-Z]{3}',currency):
-        raise LaneInputError('Enter a three-letter road quote currency, for example INR.','mix_currency')
+    currency = data.get('mix_currency','').strip().upper()
+    if currency and not re.fullmatch(r'[A-Z]{3}',currency):
+        raise LaneInputError('Enter the three-letter billing currency from the road quote, such as TRY, EUR, USD or INR.','mix_currency')
     reference = data.get('mix_cost_reference','').strip()
     if len(reference)>160:
         raise ValueError('Planning rate reference must be at most 160 characters.')
@@ -121,6 +122,8 @@ def _trip_costs(data,catalog):
             if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,2})?',raw):
                 raise LaneInputError('Enter nonnegative trip costs with at most two decimal places.',f'cost_{leg}_{code}')
             rates[leg,code] = int(Decimal(raw)*100)
+    if scope in ('road','both') and any(leg=='road' for leg,_ in rates) and not currency:
+        raise LaneInputError('Choose the billing currency from the road quote before using its rates.','mix_currency')
     selected_legs = ('road','sea') if scope == 'both' else (scope,)
     combined = {code:sum(rates[leg,code] for leg in selected_legs)
                 for code in catalog if all((leg,code) in rates for leg in selected_legs)}
@@ -135,13 +138,15 @@ def _location_key(value):
 
 def _lane_pricing(data,catalog):
     enabled = data.get('lane_pricing')=='yes'
-    if enabled and data.get('mix_cost_scope','road')!='sea' and not data.get('mix_currency','').strip():
-        raise LaneInputError('Enter the road quote currency, for example INR for an Indian road quote.','mix_currency')
     rates,currency,scope,reference,legs = _trip_costs(data,catalog)
-    meta = {'currency':currency,'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled}
+    meta = {'currency':('USD' if scope=='sea' else currency),'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled}
     if not enabled:
         # Old one-leg submissions remain valid; without locations there is no combined itinerary.
         return ({} if scope=='both' else rates),legs,meta,{}
+    previous = data.get('road_quote_rate_currency','').strip().upper()
+    if scope in ('road','both') and previous and previous!=currency and any(leg=='road' for leg,_ in legs):
+        if data.get('road_quote_currency_confirm')!='yes':
+            raise LaneInputError('The road billing currency changed. Review your existing road amounts before using them in the new currency.','road_quote_currency_confirm')
     for key in ('sea_departure','sea_arrival','road_pickup','road_delivery'):
         value = data.get(key,'').strip()
         if len(value)>100:
@@ -161,6 +166,8 @@ def _lane_pricing(data,catalog):
     fx = {}
     for leg,key in (('road','road_local_per_usd'),('sea','sea_display_per_usd')):
         raw = data.get(key,'').strip()
+        if not chosen[leg]:
+            continue
         if chosen[leg]=='USD':
             fx[leg] = Decimal(1)
         elif raw:
@@ -250,7 +257,9 @@ def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
             for code in used:
                 if (leg,code) not in leg_rates:
                     figure(f'cost_{leg}_{code}',f'Enter the {leg} rate for {by_code[code]}')
-        if meta['scope'] in ('road','both') and 'road' not in fx:
+        if meta['scope'] in ('road','both') and not meta['road_currency']:
+            figure('mix_currency','Choose the billing currency for the road quote')
+        if meta['scope'] in ('road','both') and meta['road_currency'] and 'road' not in fx:
             figure('road_local_per_usd',f"Enter the {meta['road_currency']}/USD exchange rate")
             if not meta['fx_date']: figure('lane_fx_date','Enter the date for the exchange rate')
         if meta['scope'] in ('sea','both') and 'sea' not in fx:
@@ -403,10 +412,12 @@ def _plan(data):
 
 def _context(data=None):
     snapshot = {field: '' for field in SNAPSHOT_FIELDS}
-    snapshot.update(container_id='auto', max_containers='5',mix_currency='INR',mix_cost_scope='road',sea_display_currency='USD')
+    snapshot.update(container_id='auto', max_containers='5',mix_cost_scope='road',sea_display_currency='USD')
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
         snapshot.update({field: data.get(field, snapshot[field]) for field in SNAPSHOT_FIELDS})
+    if not snapshot['road_quote_rate_currency'] and any(snapshot[key] for key in COST_FIELDS if key.startswith('cost_road_')):
+        snapshot['road_quote_rate_currency'] = snapshot['mix_currency']
     measured = [
         [{'name':f'box_{n}_{k}', 'label':label, 'value':snapshot[f'box_{n}_{k}'],
           'numeric':k not in ('name','reference')} for k,label in MEASURED_LABELS.items()]
@@ -445,7 +456,7 @@ def index(request):
     if request.method == 'GET' and request.GET.get('demo') == 'lanes':
         context['snapshot'].update(
             cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nDEMO,Example crate,10400,2300,2000,18500,1,false,fixed\n',
-            container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',
+            container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',mix_currency='INR',
             mix_cost_scope='both',road_pickup='Delhi, India',road_delivery='INNSA · Nhava Sheva',
             sea_departure='INNSA · Nhava Sheva',sea_arrival='AEJEA · Jebel Ali',
             lane_transfer_direction='road_sea',lane_transfer_confirmed='yes',
@@ -458,6 +469,10 @@ def index(request):
             return single._busy_response()
         try:
             context['result'] = _plan(request.POST)
+            saved = context['snapshot']
+            if any(saved[key] for key in COST_FIELDS if key.startswith('cost_road_')):
+                saved['road_quote_rate_currency'] = saved['mix_currency']
+            saved['road_quote_currency_confirm'] = ''
             planning = context['result']['planning']
             if planning.get('equipment_mode'):
                 context['mix_slots'] = [
