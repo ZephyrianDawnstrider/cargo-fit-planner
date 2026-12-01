@@ -3,7 +3,8 @@ import csv
 import io
 import json
 import re
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from datetime import date
 from collections import Counter
 
 from django.http import HttpResponse
@@ -28,7 +29,9 @@ MEASURED_FIELDS = tuple(f'box_{n}_{key}' for n in range(1,4) for key in MEASURED
 COST_CODES = (*CONTAINERS, 'measured_1', 'measured_2', 'measured_3')
 COST_FIELDS = tuple(f'cost_{leg}_{code}' for leg in ('road','sea') for code in COST_CODES)
 COST_SETTINGS = ('mix_currency', 'mix_cost_scope', 'mix_cost_reference')
-SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS, *COST_FIELDS, *COST_SETTINGS, 'mix_goal')
+LANE_FIELDS = ('lane_pricing','sea_departure','sea_arrival','road_pickup','road_delivery',
+               'sea_display_currency','road_local_per_usd','sea_display_per_usd','lane_fx_date')
+SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS, *COST_FIELDS, *COST_SETTINGS, *LANE_FIELDS, 'mix_goal')
 
 
 PLANNING_STOP_TEXT = {
@@ -116,6 +119,79 @@ def _trip_costs(data,catalog):
     return combined,currency,scope,reference,rates
 
 
+def _lane_pricing(data,catalog):
+    enabled = data.get('lane_pricing')=='yes'
+    if enabled and not data.get('mix_currency','').strip():
+        raise ValueError('Enter the road quote currency, for example INR for an Indian road quote.')
+    rates,currency,scope,reference,legs = _trip_costs(data,catalog)
+    meta = {'currency':currency,'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled}
+    if not enabled:
+        return rates,legs,meta,{}
+    for key in ('sea_departure','sea_arrival','road_pickup','road_delivery'):
+        value = data.get(key,'').strip()
+        if len(value)>100:
+            raise ValueError('Location names must be at most 100 characters.')
+        meta[key] = value
+    selected = ('road','sea') if scope=='both' else (scope,)
+    endpoints = {'road':('road_pickup','road_delivery'),'sea':('sea_departure','sea_arrival')}
+    for leg,endpoint_keys in endpoints.items():
+        values = [meta[k] for k in endpoint_keys]
+        if leg in selected and any(a==leg for a,_ in legs) and (not all(values) or values[0].casefold()==values[1].casefold()):
+            raise ValueError(f'Enter two distinct endpoints to use the {leg} rates.')
+    sea_currency = data.get('sea_display_currency','').strip().upper() or 'USD'
+    if not re.fullmatch('[A-Z]{3}',sea_currency):
+        raise ValueError('Sea display currency must be a three-letter code.')
+    chosen = {'road':currency, 'sea':sea_currency}
+    fx = {}
+    for leg,key in (('road','road_local_per_usd'),('sea','sea_display_per_usd')):
+        raw = data.get(key,'').strip()
+        if chosen[leg]=='USD':
+            fx[leg] = Decimal(1)
+        elif raw:
+            if not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,8})?',raw) or not Decimal(raw)>0:
+                raise ValueError('Enter a positive exchange rate: currency units for one USD.')
+            fx[leg] = Decimal(raw)
+    if meta['scope']=='both' and sea_currency==currency and 'sea' not in fx and 'road' in fx:
+        fx['sea'] = fx['road']
+    rawdate=data.get('lane_fx_date','').strip()
+    if any(code!='USD' and leg in fx for leg,code in chosen.items()):
+        try:
+            if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',rawdate):
+                raise ValueError
+            date.fromisoformat(rawdate)
+        except ValueError:
+            raise ValueError('Add the date for the exchange rate you entered.') from None
+    meta.update(currency=currency if scope=='road' else 'USD', road_currency=currency, sea_currency=sea_currency,
+                fx_date=rawdate, has_locations=any(meta[key] for pair in endpoints.values() for key in pair))
+    if scope=='both':
+        if 'road' not in fx:
+            rates = {}
+        else:
+            rates = {key:legs['sea',key]+Decimal(legs['road',key])/fx['road']
+                     for key in catalog if ('road',key) in legs and ('sea',key) in legs}
+    return rates,legs,meta,fx
+
+
+def _lane_cost_detail(used,legs,meta,fx):
+    selected=('road','sea') if meta['scope']=='both' else (meta['scope'],)
+    detail={}
+    for leg in selected:
+        if not used or any((leg,code) not in legs for code in used):
+            continue
+        total = sum(legs[leg,code] for code in used)
+        if not meta['lane_mode']:
+            detail[leg]={'amount':_display_cost({'trip_cost_cents':total}),'currency':meta['currency']}
+            continue
+        native = Decimal(total)/100
+        if leg=='road':
+            detail[leg]={'amount':str(native.quantize(Decimal('0.01'))),'currency':meta['road_currency'],
+                         'usd':str((native/fx['road']).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)) if 'road' in fx else None}
+        else:
+            detail[leg]={'usd':str(native.quantize(Decimal('0.01'))),'currency':meta['sea_currency'],
+                         'amount':str((native*fx['sea']).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)) if 'sea' in fx else None}
+    return detail
+
+
 def _display_cost(metrics):
     minor = metrics.get('trip_cost_cents')
     return str((Decimal(minor)/100).quantize(Decimal('0.01'))) if minor is not None else None
@@ -137,7 +213,7 @@ def _select_mixed(data, items, limit, allowances):
     from .allowances import _active, _equipment, _settings, _transform
     from .multi_container import mix_metrics, pack_equipment_mix, select_equipment_mix, TARGET_UTILIZATION, EFFICIENCY_TOLERANCE
     catalog = _equipment_catalog(data)
-    rates,currency,scope,reference,leg_rates = _trip_costs(data,catalog)
+    rates,leg_rates,price_meta,fx = _lane_pricing(data,catalog)
     goal = data.get('mix_goal','').strip()
     if goal not in ('','efficiency','fewer','cost'):
         raise ValueError('Choose a valid comparison option.')
@@ -177,16 +253,15 @@ def _select_mixed(data, items, limit, allowances):
     planning = plan['planning']
     planning['efficiency']['trip_cost'] = _display_cost(planning['efficiency'])
     used = [load['equipment_key'] for load in plan['loads']]
-    planning['efficiency']['leg_costs'] = {
-        leg:_display_cost({'trip_cost_cents':sum(leg_rates[leg,code] for code in used)})
-        for leg in ('road','sea') if used and all((leg,code) in leg_rates for code in used)
-    }
+    planning['efficiency']['leg_costs'] = _lane_cost_detail(used,leg_rates,price_meta,fx)
+    for load in plan['loads']:
+        load['planning_trip_costs'] = _lane_cost_detail([load['equipment_key']],leg_rates,price_meta,fx)
     for option in planning['comparison_options']:
         option['trip_cost'] = _display_cost(option)
     planning.update(equipment_mode='alternative' if requested else 'automatic',
         notice='The search places as many units as it can, then looks for both volume and payload use near 95%. Consolidation must keep the same cargo and cannot move either measure more than two percentage points further from its target. If the efficient plan has a price, consolidation cannot cost more or be unpriced. These are tested dry-box options, not a guaranteed optimum or transport approval.',
         target_pct=TARGET_UTILIZATION, consolidation_tolerance_pp=EFFICIENCY_TOLERANCE,
-        mix_pricing={'currency':currency,'scope':scope,'reference':reference,'rates_entered':bool(leg_rates)},
+        mix_pricing=price_meta,
         available_equipment=[{'code':code,'name':_equipment(*profile)['name']} for code,profile in usable.items()],
         excluded_equipment=list(excluded.values()), mix_limit=limit)
     return plan
@@ -269,7 +344,7 @@ def _plan(data):
 
 def _context(data=None):
     snapshot = {field: '' for field in SNAPSHOT_FIELDS}
-    snapshot.update(container_id='auto', max_containers='5',mix_currency='INR',mix_cost_scope='road')
+    snapshot.update(container_id='auto', max_containers='5',mix_currency='INR',mix_cost_scope='road',sea_display_currency='USD')
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
         snapshot.update({field: data.get(field, snapshot[field]) for field in SNAPSHOT_FIELDS})
@@ -286,7 +361,7 @@ def _context(data=None):
         for code in COST_CODES
     ]
     return {'snapshot': snapshot, 'profiles': CONTAINERS.values(), 'measured_forms':measured,
-            'cost_inputs':cost_inputs,'has_costs':any(snapshot[key] for key in COST_FIELDS),
+            'cost_inputs':cost_inputs,'has_costs':any(snapshot[key] for key in (*COST_FIELDS, *LANE_FIELDS) if key not in ('lane_pricing','sea_display_currency')),
             'has_measured':any(snapshot[field] for field in MEASURED_FIELDS),
             'quote_inputs': [{'key': key, 'label': label, 'limit': limit, 'value': snapshot[key]}
                              for key, (label, limit) in RATE_FIELDS.items()],

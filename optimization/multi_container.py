@@ -5,6 +5,7 @@ attempts are not duplicated in each load. No global cargo centroid is meaningful
 across separate equipment, so centres are reported per load only.
 """
 from copy import deepcopy
+from decimal import Decimal
 from itertools import combinations
 from .packing import pack_items, _validate_items, _hold_summary, MAX_CANDIDATE_CHECKS_PER_PACK
 from .allowances import _settings, _active, _equipment, _transform, _restore
@@ -180,7 +181,7 @@ def mix_metrics(result, trip_rates=None):
     payload_pct = totals['placed_weight_kg']/payload*100 if payload else None
     rates = trip_rates or {}
     known = bool(loads) and all(load['equipment_key'] in rates for load in loads)
-    cents = sum(rates[load['equipment_key']] for load in loads) if known else None
+    cents = int(sum(rates[load['equipment_key']] for load in loads)+Decimal('0.5')) if known else None
     return {'volume_pct':volume_pct,'payload_pct':payload_pct,'inside_volume_m3':volume,
             'payload_capacity_kg':payload,'unused_volume_m3':max(0,volume-totals['placed_volume_m3']),
             'trip_cost_cents':cents}

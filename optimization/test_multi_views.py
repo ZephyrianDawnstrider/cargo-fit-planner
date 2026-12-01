@@ -386,3 +386,31 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertEqual(plan['planning']['efficiency']['trip_cost'],'10600.00')
         two=self.client.post('/multi/',{**data,'mix_1':'40std','mix_2':'40std'})
         self.assertEqual(two.context['result']['planning']['efficiency']['trip_cost'],'16000.00')
+
+    def test_lane_currency_display_and_estimate_disclaimer(self):
+        data={'container_id':'auto','max_containers':'1','lane_pricing':'yes','mix_currency':'INR',
+              'mix_cost_scope':'both','mix_1':'40std','road_pickup':'Delhi, India','road_delivery':'Nhava Sheva, India',
+              'sea_departure':'Nhava Sheva','sea_arrival':'Jebel Ali','road_local_per_usd':'80',
+              'lane_fx_date':'2026-12-01','cost_road_40std':'80000','cost_sea_40std':'2500.25',
+              'mix_cost_reference':'Synthetic comparable quote, tolls included',
+              'cargo_csv':self.header+'A,Long,10400,2300,2000,18500,1,false,fixed\n'}
+        page=self.client.post('/multi/',data)
+        for phrase in ('Sea estimate: USD 2500.25','Road estimate: INR 80000.00','USD 1000.00',
+                       'Road + sea estimate: USD 3500.25','logistics company or freight forwarder you choose',
+                       'Estimate basis:', 'Nhava Sheva → Jebel Ali'):
+            self.assertContains(page,phrase)
+        result=page.context['result']
+        self.assertEqual(result['loads'][0]['planning_trip_costs']['sea']['amount'],'2500.25')
+        converted=self.client.post('/multi/',{**data,'sea_display_currency':'EUR','sea_display_per_usd':'0.8'})
+        self.assertContains(converted,'Sea estimate: EUR 2000.20')
+        self.assertContains(converted,'USD 2500.25 before conversion')
+        self.assertEqual(self.client.post('/multi/export/json/',converted.context['snapshot']).json()['planning']['efficiency']['trip_cost'],'3500.25')
+        self.assertEqual(self.client.post('/multi/',{**data,'sea_departure':''}).status_code,400)
+        self.assertEqual(self.client.post('/multi/',{**data,'lane_fx_date':''}).status_code,400)
+        nofx=self.client.post('/multi/',{**data,'road_local_per_usd':''})
+        self.assertContains(nofx,'Road estimate: INR 80000.00')
+        self.assertContains(nofx,'Full estimate unavailable')
+        self.assertIsNone(nofx.context['result']['planning']['efficiency']['trip_cost'])
+        noprice=self.client.post('/multi/',{**data,'cost_road_40std':'','cost_sea_40std':''})
+        self.assertContains(noprice,'Cargo Fit does not fetch live freight rates')
+        self.assertIsNone(noprice.context['result']['planning']['efficiency']['trip_cost'])
