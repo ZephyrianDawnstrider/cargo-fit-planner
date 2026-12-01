@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import re
+import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
 from collections import Counter
@@ -30,7 +31,8 @@ COST_CODES = (*CONTAINERS, 'measured_1', 'measured_2', 'measured_3')
 COST_FIELDS = tuple(f'cost_{leg}_{code}' for leg in ('road','sea') for code in COST_CODES)
 COST_SETTINGS = ('mix_currency', 'mix_cost_scope', 'mix_cost_reference')
 LANE_FIELDS = ('lane_pricing','sea_departure','sea_arrival','road_pickup','road_delivery',
-               'sea_display_currency','road_local_per_usd','sea_display_per_usd','lane_fx_date')
+               'sea_display_currency','road_local_per_usd','sea_display_per_usd','lane_fx_date',
+               'lane_transfer_direction','lane_transfer_confirmed','lane_example')
 SNAPSHOT_FIELDS = (*INPUT_FIELDS, *MIX_FIELDS, *MEASURED_FIELDS, *COST_FIELDS, *COST_SETTINGS, *LANE_FIELDS, 'mix_goal')
 
 
@@ -92,13 +94,19 @@ def _equipment_catalog(data):
     return catalog
 
 
+class LaneInputError(ValueError):
+    def __init__(self,message,field):
+        super().__init__(message)
+        self.field=field
+
+
 def _trip_costs(data,catalog):
     scope = data.get('mix_cost_scope','').strip() or 'road'
     if scope not in ('road','sea','both'):
         raise ValueError('Select road, sea, or both for the planning cost comparison.')
     currency = data.get('mix_currency','').strip().upper() or 'INR'
     if not re.fullmatch(r'[A-Z]{3}',currency):
-        raise ValueError('Enter one three-letter currency for all comparison rates.')
+        raise LaneInputError('Enter a three-letter road quote currency, for example INR.','mix_currency')
     reference = data.get('mix_cost_reference','').strip()
     if len(reference)>160:
         raise ValueError('Planning rate reference must be at most 160 characters.')
@@ -111,7 +119,7 @@ def _trip_costs(data,catalog):
             if code not in catalog:
                 raise ValueError('Add the matching measured equipment profile before entering its trip cost.')
             if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,2})?',raw):
-                raise ValueError('Enter nonnegative trip costs with at most two decimal places.')
+                raise LaneInputError('Enter nonnegative trip costs with at most two decimal places.',f'cost_{leg}_{code}')
             rates[leg,code] = int(Decimal(raw)*100)
     selected_legs = ('road','sea') if scope == 'both' else (scope,)
     combined = {code:sum(rates[leg,code] for leg in selected_legs)
@@ -119,14 +127,21 @@ def _trip_costs(data,catalog):
     return combined,currency,scope,reference,rates
 
 
+def _location_key(value):
+    value = ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+    locode = re.match(r'^([a-z]{2} ?[a-z0-9]{3})(?:\s*[·–—:]|$)',value)
+    return locode.group(1).replace(' ','') if locode else value
+
+
 def _lane_pricing(data,catalog):
     enabled = data.get('lane_pricing')=='yes'
-    if enabled and not data.get('mix_currency','').strip():
-        raise ValueError('Enter the road quote currency, for example INR for an Indian road quote.')
+    if enabled and data.get('mix_cost_scope','road')!='sea' and not data.get('mix_currency','').strip():
+        raise LaneInputError('Enter the road quote currency, for example INR for an Indian road quote.','mix_currency')
     rates,currency,scope,reference,legs = _trip_costs(data,catalog)
     meta = {'currency':currency,'scope':scope,'reference':reference,'rates_entered':bool(legs), 'lane_mode':enabled}
     if not enabled:
-        return rates,legs,meta,{}
+        # Old one-leg submissions remain valid; without locations there is no combined itinerary.
+        return ({} if scope=='both' else rates),legs,meta,{}
     for key in ('sea_departure','sea_arrival','road_pickup','road_delivery'):
         value = data.get(key,'').strip()
         if len(value)>100:
@@ -136,11 +151,12 @@ def _lane_pricing(data,catalog):
     endpoints = {'road':('road_pickup','road_delivery'),'sea':('sea_departure','sea_arrival')}
     for leg,endpoint_keys in endpoints.items():
         values = [meta[k] for k in endpoint_keys]
-        if leg in selected and any(a==leg for a,_ in legs) and (not all(values) or values[0].casefold()==values[1].casefold()):
-            raise ValueError(f'Enter two distinct endpoints to use the {leg} rates.')
+        if leg in selected and any(a==leg for a,_ in legs) and (not all(values) or _location_key(values[0])==_location_key(values[1])):
+            raise LaneInputError(f'Enter two distinct endpoints to use the {leg} rates.',
+                                 next((key for key in endpoint_keys if not meta[key]),endpoint_keys[1]))
     sea_currency = data.get('sea_display_currency','').strip().upper() or 'USD'
     if not re.fullmatch('[A-Z]{3}',sea_currency):
-        raise ValueError('Sea display currency must be a three-letter code.')
+        raise LaneInputError('Sea display currency must be a three-letter code.','sea_display_currency')
     chosen = {'road':currency, 'sea':sea_currency}
     fx = {}
     for leg,key in (('road','road_local_per_usd'),('sea','sea_display_per_usd')):
@@ -149,7 +165,7 @@ def _lane_pricing(data,catalog):
             fx[leg] = Decimal(1)
         elif raw:
             if not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,8})?',raw) or not Decimal(raw)>0:
-                raise ValueError('Enter a positive exchange rate: currency units for one USD.')
+                raise LaneInputError('Enter a positive exchange rate: currency units for one USD.',key)
             fx[leg] = Decimal(raw)
     if meta['scope']=='both' and sea_currency==currency and 'sea' not in fx and 'road' in fx:
         fx['sea'] = fx['road']
@@ -160,11 +176,21 @@ def _lane_pricing(data,catalog):
                 raise ValueError
             date.fromisoformat(rawdate)
         except ValueError:
-            raise ValueError('Add the date for the exchange rate you entered.') from None
+            raise LaneInputError('Add the date for the exchange rate you entered.','lane_fx_date') from None
     meta.update(currency=currency if scope=='road' else 'USD', road_currency=currency, sea_currency=sea_currency,
                 fx_date=rawdate, has_locations=any(meta[key] for pair in endpoints.values() for key in pair))
+    direction = data.get('lane_transfer_direction','').strip()
+    confirmation = data.get('lane_transfer_confirmed','')=='yes'
+    handoffs = {'road_sea':('road_delivery','sea_departure'),'sea_road':('sea_arrival','road_pickup')}
+    pair = handoffs.get(direction)
+    point = ''
+    if pair and all(meta[key] for key in pair) and _location_key(meta[pair[0]])==_location_key(meta[pair[1]]):
+        point = meta[pair[1]]
+    meta.update(transfer_direction=direction,transfer_point=point,transfer_confirmed=bool(point and confirmation),
+                provenance='illustrative_example' if data.get('lane_example')=='yes' else 'user_entered',
+                selected_legs=selected)
     if scope=='both':
-        if 'road' not in fx:
+        if 'road' not in fx or not meta['transfer_confirmed']:
             rates = {}
         else:
             rates = {key:legs['sea',key]+Decimal(legs['road',key])/fx['road']
@@ -209,6 +235,36 @@ def _mixed_summary(result):
     }
 
 
+def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
+    from .multi_container import mix_metrics
+    planning = plan['planning']
+    metrics = planning.setdefault('efficiency',mix_metrics(plan,rates))
+    metrics['trip_cost'] = _display_cost(metrics)
+    used = list(dict.fromkeys(load['equipment_key'] for load in plan['loads']))
+    metrics['leg_costs'] = _lane_cost_detail([load['equipment_key'] for load in plan['loads']],leg_rates,meta,fx)
+    pricing_missing = {}
+    figure = lambda key, label: pricing_missing.setdefault(key,label)
+    if meta.get('lane_mode') and (meta['rates_entered'] or meta['has_locations']) and used:
+        by_code = {load['equipment_key']:load['container']['name'] for load in plan['loads']}
+        for leg in meta['selected_legs']:
+            for code in used:
+                if (leg,code) not in leg_rates:
+                    figure(f'cost_{leg}_{code}',f'Enter the {leg} rate for {by_code[code]}')
+        if meta['scope'] in ('road','both') and 'road' not in fx:
+            figure('road_local_per_usd',f"Enter the {meta['road_currency']}/USD exchange rate")
+            if not meta['fx_date']: figure('lane_fx_date','Enter the date for the exchange rate')
+        if meta['scope'] in ('sea','both') and 'sea' not in fx:
+            figure('sea_display_per_usd',f"Enter the {meta['sea_currency']}/USD display exchange rate")
+            if not meta['fx_date']: figure('lane_fx_date','Enter the date for the exchange rate')
+        if meta['scope']=='both' and not meta['transfer_confirmed']:
+            figure('lane_transfer_direction','Choose the transfer direction, match the transfer endpoint on both legs, and confirm the handoff')
+    planning['mix_pricing'] = {**meta, 'missing_fields':[{'field':k,'message':v} for k,v in pricing_missing.items()]}
+    for load in plan['loads']:
+        code=load['equipment_key']
+        load['planning_trip_costs'] = _lane_cost_detail([code],leg_rates,meta,fx)
+        load['planning_trip_amount'] = _display_cost({'trip_cost_cents':int(rates[code]+Decimal('0.5')) if code in rates else None})
+
+
 def _select_mixed(data, items, limit, allowances):
     from .allowances import _active, _equipment, _settings, _transform
     from .multi_container import mix_metrics, pack_equipment_mix, select_equipment_mix, TARGET_UTILIZATION, EFFICIENCY_TOLERANCE
@@ -251,17 +307,12 @@ def _select_mixed(data, items, limit, allowances):
         plan = recommended
         plan['planning']['planned_mix'] = [load['equipment_key'] for load in plan['loads']]
     planning = plan['planning']
-    planning['efficiency']['trip_cost'] = _display_cost(planning['efficiency'])
-    used = [load['equipment_key'] for load in plan['loads']]
-    planning['efficiency']['leg_costs'] = _lane_cost_detail(used,leg_rates,price_meta,fx)
-    for load in plan['loads']:
-        load['planning_trip_costs'] = _lane_cost_detail([load['equipment_key']],leg_rates,price_meta,fx)
+    _attach_lane_pricing(plan,rates,leg_rates,price_meta,fx)
     for option in planning['comparison_options']:
         option['trip_cost'] = _display_cost(option)
     planning.update(equipment_mode='alternative' if requested else 'automatic',
         notice='The search places as many units as it can, then looks for both volume and payload use near 95%. Consolidation must keep the same cargo and cannot move either measure more than two percentage points further from its target. If the efficient plan has a price, consolidation cannot cost more or be unpriced. These are tested dry-box options, not a guaranteed optimum or transport approval.',
         target_pct=TARGET_UTILIZATION, consolidation_tolerance_pp=EFFICIENCY_TOLERANCE,
-        mix_pricing=price_meta,
         available_equipment=[{'code':code,'name':_equipment(*profile)['name']} for code,profile in usable.items()],
         excluded_equipment=list(excluded.values()), mix_limit=limit)
     return plan
@@ -299,6 +350,14 @@ def _plan(data):
     result = (_select_mixed(data, items, int(limit), allowances) if container_id=='auto' else
               solver(items, container_id=container_id, custom_profile=custom,
                      max_containers=int(limit), allowances=allowances))
+    if container_id in CONTAINERS and data.get('lane_pricing')=='yes':
+        rates,leg_rates,meta,fx = _lane_pricing(data,{code:(code,None) for code in CONTAINERS})
+        for load in result['loads']:
+            load['equipment_key']=container_id
+        _attach_lane_pricing(result,rates,leg_rates,meta,fx)
+    elif container_id=='custom_dry' and data.get('lane_pricing')=='yes' and any(data.get(key,'').strip() for key in COST_FIELDS):
+        raise ValueError('Lane pricing for a measured box requires adding it to Automatic mix equipment settings first.')
+    result['is_lane_example'] = data.get('lane_example')=='yes'
     single._with_unverified_floor_checks(result)
     result['shipment'] = shipment
     result['remaining_replan_count'] = sum(
@@ -383,6 +442,16 @@ def index(request):
         writer.writerows(dict(row, quantity=1) for row in fixture(CASES[0][1]))
         context['snapshot'].update(cargo_csv=output.getvalue(), packing_watch='on',container_id='20std',max_containers='2')
         context['loading_demo'] = True
+    if request.method == 'GET' and request.GET.get('demo') == 'lanes':
+        context['snapshot'].update(
+            cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nDEMO,Example crate,10400,2300,2000,18500,1,false,fixed\n',
+            container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',
+            mix_cost_scope='both',road_pickup='Delhi, India',road_delivery='INNSA · Nhava Sheva',
+            sea_departure='INNSA · Nhava Sheva',sea_arrival='AEJEA · Jebel Ali',
+            lane_transfer_direction='road_sea',lane_transfer_confirmed='yes',
+            road_local_per_usd='80',lane_fx_date='2026-12-01',
+            cost_road_40std='80000',cost_sea_40std='2500.25',mix_cost_reference='Synthetic example; not a market rate')
+        context = _context(context['snapshot'])
     status = 200
     if request.method == 'POST':
         if not single._COMPUTE_SLOT.acquire(blocking=False):
@@ -400,6 +469,8 @@ def index(request):
             context['planning_stop_text'] = PLANNING_STOP_TEXT.get(stop, 'See the remaining-item reasons.')
         except (ValueError, TypeError, UnicodeError) as exc:
             context['error'] = str(exc)
+            if isinstance(exc,LaneInputError):
+                context['error_field'] = exc.field
             status = 400
         finally:
             single._COMPUTE_SLOT.release()
@@ -432,6 +503,33 @@ def _export(request, kind):
         elif kind == 'json':
             content = json.dumps(result, indent=2, allow_nan=False)
             mime = 'application/json; charset=utf-8'
+        elif kind == 'quotes' and request.POST.get('lane_only')=='yes':
+            filename = 'cargo-lane-estimates.csv'
+            meta = result['planning'].get('mix_pricing') or {}
+            if not meta.get('lane_mode'):
+                raise ValueError('This plan has no lane estimate to export.')
+            out = io.StringIO(newline='')
+            fields=('load_number','equipment','scope','provenance','road_pickup','road_delivery',
+                    'sea_departure','sea_arrival','transfer_confirmed','transfer_direction','transfer_point',
+                    'road_currency','road_amount','road_usd','sea_usd','sea_display_currency','sea_display_amount',
+                    'combined_usd','exchange_rate_date','quote_source','notice')
+            writer=csv.DictWriter(out,fieldnames=fields)
+            writer.writeheader()
+            for load in result['loads']:
+                legs=load.get('planning_trip_costs',{})
+                road,sea=legs.get('road',{}),legs.get('sea',{})
+                row={key:meta.get(key) for key in ('scope','provenance','road_pickup','road_delivery','sea_departure',
+                                                   'sea_arrival','transfer_confirmed','transfer_direction','transfer_point')}
+                writer.writerow(single._safe_csv_row({
+                    **row,'load_number':load['load_number'],'equipment':load['container']['name'],
+                    'road_currency':road.get('currency'),'road_amount':road.get('amount'),'road_usd':road.get('usd'),
+                    'sea_usd':sea.get('usd'),'sea_display_currency':sea.get('currency'),'sea_display_amount':sea.get('amount'),
+                    'combined_usd':load.get('planning_trip_amount') if meta.get('scope')=='both' and meta.get('transfer_confirmed') else None,
+                    'exchange_rate_date':meta.get('fx_date'),'quote_source':meta.get('reference'),
+                    'notice':('Illustrative example, not a carrier quote.' if result['is_lane_example'] else
+                              'User-entered planning estimate. Verify charges and validity with your carrier or forwarder.'),
+                }))
+            content,mime=out.getvalue(),'text/csv; charset=utf-8'
         elif kind == 'quotes':
             filename = 'cargo-multi-freight-by-container.csv'
             out = io.StringIO(newline='')
@@ -494,6 +592,8 @@ def _export(request, kind):
                     'allowances_json': json.dumps(single._allowances_data(request.POST) or {}),
                     'cost_status': 'unpriced', 'loading_path_notice': 'No loading sequence for unassigned cargo.'}))
             content, mime = out.getvalue(), 'text/csv; charset=utf-8'
+        if result['is_lane_example']:
+            filename='illustrative-'+filename
         response = HttpResponse(content, content_type=mime)
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
