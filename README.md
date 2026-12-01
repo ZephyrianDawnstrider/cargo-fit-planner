@@ -4,6 +4,8 @@
 
 [Open the planner](https://cargo-fit-planner.onrender.com/) · [Multiple containers](https://cargo-fit-planner.onrender.com/multi/) · [Packing benchmark](https://cargo-fit-planner.onrender.com/benchmark/)
 
+[![Watch the Cargo Fit Planner demo](https://raw.githubusercontent.com/ZephyrianDawnstrider/ZephyrianDawnstrider/main/assets/portfolio/demos/cargo-fit.jpg)](https://zephyriandawnstrider.github.io/turbofan-life-explorer/demos/#cargo-fit)
+
 ## Try it in a minute
 
 1. Open the planner, select **Load sample cargo (new tab)**, then select **Pack cargo** there. Your original tab and draft stay intact.
