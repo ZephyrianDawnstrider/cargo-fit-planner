@@ -554,6 +554,8 @@ def index(request):
         context['snapshot'].update(
             cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nDEMO,Example crate,10400,2300,2000,18500,1,false,fixed\n',
             container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',mix_currency='INR',fx_mode='manual',
+            volume_buffer_mode='absolute', max_volume_m3='49',
+            weight_buffer_mode='absolute', max_weight_kg='19000',
             mix_cost_scope='both',road_pickup='Delhi, India',road_delivery='INNSA · Nhava Sheva',
             sea_departure='INNSA · Nhava Sheva',sea_arrival='AEJEA · Jebel Ali',
             lane_transfer_direction='road_sea',lane_transfer_confirmed='yes',
@@ -561,7 +563,7 @@ def index(request):
             cost_road_40std='80000',cost_sea_40std='2500.25',mix_cost_reference='Synthetic example; not a market rate')
         if demo=='lanes-road':
             context['snapshot'].update(
-                container_id='20std',mix_cost_scope='road',
+                container_id='20std',mix_cost_scope='road',max_volume_m3='4.2',max_weight_kg='1450',
                 cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nROAD,Example crate,1400,900,800,350,4,false,fixed\n',
                 road_pickup='Ankara, Türkiye',road_delivery='Istanbul, Türkiye',mix_currency='TRY',
                 cost_road_20std='18000',cost_road_40std='',road_local_per_usd='40',
@@ -569,7 +571,7 @@ def index(request):
                 lane_transfer_direction='',lane_transfer_confirmed='')
         elif demo=='lanes-sea':
             context['snapshot'].update(
-                container_id='20std',mix_cost_scope='sea',
+                container_id='20std',mix_cost_scope='sea',max_volume_m3='8.2',max_weight_kg='1850',
                 cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nSEA,Example crate,1100,800,900,180,10,false,fixed\n',
                 sea_departure='Yokohama, Japan',sea_arrival='Hamburg, Germany',
                 sea_display_currency='JPY',sea_display_per_usd='150',cost_sea_20std='1100',cost_sea_40std='',
@@ -681,7 +683,7 @@ def _export(request, kind):
                     'sea_fx_source':fs.get('sea',{}).get('source'),'sea_fx_date':fs.get('sea',{}).get('date'),'sea_fx_units_per_usd':fs.get('sea',{}).get('rate'),
                     **{key:coverage[key] for key in ('placed_units','total_units','excluded_units')},
                     'cargo_coverage':coverage['status'],
-                    'notice':('Illustrative example, not a carrier quote.' if result['is_lane_example'] else
+                    'notice':('Illustrative example with example operating caps, not a carrier quote.' if result['is_lane_example'] else
                               'User-entered planning estimate. Verify charges and validity with your carrier or forwarder.')+coverage_notice,
                 }))
             content,mime=out.getvalue(),'text/csv; charset=utf-8'
@@ -699,7 +701,7 @@ def _export(request, kind):
                     'container_id': load['container']['id'], 'whole_container_estimate': price['amount'],
                     'cost_currency': price['currency'], 'cost_status': price['status'],
                     'quote_json': json.dumps(price['quote'], ensure_ascii=False),
-                    'pricing_notice': price['notice']}))
+                    'pricing_notice': ('Illustrative example with example operating caps. ' if result['is_lane_example'] else '')+price['notice']}))
             content, mime = out.getvalue(), 'text/csv; charset=utf-8'
         else:
             fields = ['load_number', 'loading_order', 'loading_path_status', 'status', 'stuffing_status', 'reason', 'item_id', 'source_item_id', 'name',

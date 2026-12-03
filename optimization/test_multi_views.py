@@ -108,7 +108,7 @@ class MultiViewsTests(SimpleTestCase):
         self.assertNotContains(r,'Export freight by container CSV (scoped carrier quote)')
         self.assertContains(self.client.post('/multi/',_relaxed({**self.data(),**self.quote()})),
                             'Export freight by container CSV (scoped carrier quote)')
-        for text in ('Containers found, not the minimum.', 'Compare another standard size',
+        for text in ('Candidate containers are not necessarily stuffed or the minimum fleet.', 'Compare another standard size',
                      'Previous size · read-only comparison', 'data-used="2"', 'data-placed="2"',
                      'data-remaining="1"', 'data-weight="20.0"'):
             self.assertContains(r, text)
@@ -122,8 +122,8 @@ class MultiViewsTests(SimpleTestCase):
         self.assertContains(demo, '<button type="submit" autofocus>Plan the demo</button>')
         self.assertEqual(demo.content.decode().split('id="multi-plan-form"',1)[1].split('</form>',1)[0].count('type="submit"'), 1)
         preview = self.client.post('/multi/', demo.context['snapshot'])
-        self.assertContains(preview, '10</strong>units placed')
-        self.assertContains(preview, '2</strong>containers found')
+        self.assertContains(preview, '10</strong>units in candidate layouts')
+        self.assertContains(preview, '2</strong>candidate containers')
         for n in (1, 2):
             label = f'href="#loading-order-{n}">Open loading preview · Container {n}</a>'
             self.assertContains(preview, label)
@@ -164,7 +164,7 @@ class MultiViewsTests(SimpleTestCase):
         repacked = self.client.post(reverse('multi-plan'), {**data, 'max_containers': '3'})
         self.assertContains(repacked, 'Container 3')
         self.assertContains(repacked, 'Export full plan JSON')
-        self.assertContains(repacked, '3</strong>units placed')
+        self.assertContains(repacked, '3</strong>units in candidate layouts')
 
     def test_authoritative_json_csv_conservation(self):
         data=self.data();r=self.client.post('/multi/export/json/',data)
@@ -705,6 +705,10 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertLess(text.index('Shipment mode'),text.index('Cargo CSV'))
         self.assertContains(blank,'?demo=lanes-road')
         self.assertContains(blank,'?demo=lanes-sea')
+        self.assertEqual(blank.context['snapshot']['volume_buffer_mode'], 'percent')
+        self.assertEqual(blank.context['snapshot']['weight_buffer_mode'], 'percent')
+        self.assertEqual(blank.context['snapshot']['max_volume_m3'], '')
+        self.assertEqual(blank.context['snapshot']['max_weight_kg'], '')
         for demo,scope,leg,amount in (
             ('lanes-road','road','road','18000.00'),
             ('lanes-sea','sea','sea','165000.00'),
@@ -718,7 +722,18 @@ class AutomaticEquipmentTests(SimpleTestCase):
                 group=attrs.get('data-lane-scope')
                 if group:
                     self.assertEqual('hidden' in attrs,scope!='both' and group!=scope)
-            result=self.client.post('/multi/',_relaxed(data))
+            result=self.client.post('/multi/',data)
+            self.assertContains(result,'synthetic per-box operating caps')
+            self.assertContains(result,'Both targets apply to each container separately.')
+            pack = result.context['result']
+            self.assertEqual(pack['stuffing']['minimum_volume_percent'], 95)
+            self.assertEqual(pack['stuffing']['minimum_weight_percent'], 95)
+            self.assertEqual(pack['stuffing']['stuffed_containers'], 1)
+            self.assertEqual(pack['loads'][0]['stuffing']['effective_volume_m3'], float(data['max_volume_m3']))
+            self.assertEqual(pack['loads'][0]['stuffing']['effective_payload_kg'], float(data['max_weight_kg']))
+            quote = self.client.post('/multi/export/quotes/',{**result.context['snapshot'],'lane_only':'yes'})
+            self.assertContains(quote,'Illustrative example with example operating caps, not a carrier quote.')
+            self.assertEqual(len(list(csv.DictReader(io.StringIO(quote.content.decode())))), 1)
             self.assertEqual(result.context['result']['planning']['efficiency']['leg_costs'][leg]['amount'],amount)
             self.assertEqual(result.context['result']['planning']['mix_pricing']['provenance'],'illustrative_example')
             self.assertContains(result,'Start a blank shipment')

@@ -124,7 +124,7 @@ test('explicit compare keeps only a read-only baseline of the unchanged submitte
   await new Promise(resolve => setTimeout(resolve, 30)); // WebCrypto completion.
   assert.equal(current.fresh.hidden, false);
   assert.equal(current.baseline.hidden, false);
-  assert.match(current.summary.textContent, /20std.*2 containers found.*5 units placed.*1 remaining.*71.5 kg.*0.811 m³/);
+  assert.match(current.summary.textContent, /20std.*2 candidate containers.*5 units in layouts.*1 remaining.*71.5 kg.*0.811 m³/);
   current.edit();
   assert.equal(current.baseline.hidden, true);
   assert.equal(current.fresh.hidden, true);

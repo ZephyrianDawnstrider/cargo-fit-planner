@@ -17,7 +17,7 @@
 <div class="notice">Planning preview only. This tool does not guarantee the fewest or cheapest containers. Special-handling cargo requires manual review. Loading paths check geometry, not real-world handling or transport safety.</div>
 <section class="panel"><h2>{% if loading_demo %}1. Try the loading demo{% else %}1. Choose a shipment mode{% endif %}</h2>
 {% if snapshot.lane_example == 'yes' %}
-<div class="notice"><strong>Editable example · synthetic rates and exchange rates, not a carrier quote.</strong> Editing the example does not turn it into a real shipment. <a href="{% url 'multi-plan' %}">Start a blank shipment</a>.</div>
+<div class="notice"><strong>Editable example · synthetic rates and exchange rates, not a carrier quote.</strong> This example uses prefilled synthetic per-box operating caps, not standard container capacities. Both minimums remain 95% until you change them. Editing the example does not turn it into a real shipment. <a href="{% url 'multi-plan' %}">Start a blank shipment</a>.</div>
 {% endif %}
 {% if error %}<p id="multi-plan-error" class="error" role="alert" tabindex="-1" autofocus>{% if error_field == 'multi-copy-csv' %}<strong>{{ error }}</strong> <a data-rate-field href="#multi-copy-csv">Fix cargo CSV</a>{% elif error_field %}<a data-rate-field href="#{{ error_field }}">{{ error }}</a>{% else %}{{ error }}{% endif %}</p>
 {% if cargo_csv_errors %}<p>Check the row and column names below. If the header is incorrect, start with the <a href="{% url 'cargo-template' %}">cargo template</a> header.</p>
@@ -187,8 +187,8 @@
 <div id="multi-size-metrics" hidden data-equipment="{{ result.container.name }}" data-used="{{ result.loads|length }}" data-placed="{{ result.totals.placed_count }}" data-remaining="{{ result.totals.unplaced_count }}" data-weight="{{ result.totals.placed_weight_kg }}" data-volume="{{ result.totals.placed_volume_m3|floatformat:'3u' }}"></div>
 {% endif %}
 <section class="panel"><h2 id="submitted-plan" class="plan-result" tabindex="-1" autofocus>2. Packing results</h2>
-<div class="metrics"><div><strong>{{ result.loads|length }}</strong>containers found</div><div><strong>{{ result.totals.placed_count }}</strong>units placed</div><div><strong>{{ result.totals.unplaced_count }}</strong>units remaining</div><div><strong>{{ result.totals.manual_review_hold_count }}</strong>special-handling holds</div></div>
-<p id="stuffing-summary"><strong>{{ result.stuffing.stuffed_containers }} stuffed container{{ result.stuffing.stuffed_containers|pluralize }} · {{ result.stuffing.stuffed_units }} units meet both targets.</strong> {{ result.stuffing.pending_units }} candidate unit{{ result.stuffing.pending_units|pluralize }} waiting. Candidate placements above are geometric only, not dispatch approval.</p>
+<p id="stuffing-summary"><strong>{{ result.stuffing.stuffed_containers }} stuffed container{{ result.stuffing.stuffed_containers|pluralize }} · {{ result.stuffing.stuffed_units }} units meet both targets.</strong> {{ result.stuffing.pending_units }} candidate unit{{ result.stuffing.pending_units|pluralize }} waiting. Both targets apply to each container separately. Geometric layouts are not dispatch approval.</p>
+<div class="metrics"><div><strong>{{ result.loads|length }}</strong>candidate containers</div><div><strong>{{ result.totals.placed_count }}</strong>units in candidate layouts</div><div><strong>{{ result.totals.unplaced_count }}</strong>units remaining</div><div><strong>{{ result.totals.manual_review_hold_count }}</strong>special-handling holds</div></div>
 {% if result.stuffing.pending_units %}<p class="notice">Cargo in boxes that miss the stuffing targets is provisional and excluded from freight quotes.</p>{% endif %}
 {% if result.unplaced %}
 <p class="notice"><strong>{% if result.loads %}Partial packing plan.{% else %}No cargo assigned.{% endif %}</strong>
@@ -199,8 +199,8 @@
 <h3>Loading previews by container</h3>
 <ul class="loading-jumps">{% for load in result.loads %}<li><a href="#loading-order-{{ load.load_number }}">{% if load.loading_preview.status == 'checked' %}Open loading preview{% else %}Why no loading preview?{% endif %} · Container {{ load.load_number }}</a></li>{% endfor %}</ul>
 {% endif %}
-<p><strong>Containers found, not the minimum.</strong> This packing search does not prove that fewer containers cannot fit.</p>
-<p><strong>Current plan: {% if result.planning.equipment_mode == 'automatic' %}Recommended mix{% elif result.planning.equipment_mode == 'alternative' %}Your alternative mix{% else %}{{ result.container.name }}{% endif %}</strong> · {{ result.totals.placed_weight_kg }} kg placed · {{ result.totals.placed_volume_m3|floatformat:3 }} m³ placed</p>
+<p><strong>Candidate containers are not necessarily stuffed or the minimum fleet.</strong> This packing search does not prove that fewer containers cannot fit.</p>
+<p><strong>Current plan: {% if result.planning.equipment_mode == 'automatic' %}Recommended mix{% elif result.planning.equipment_mode == 'alternative' %}Your alternative mix{% else %}{{ result.container.name }}{% endif %}</strong> · {{ result.totals.placed_weight_kg }} kg and {{ result.totals.placed_volume_m3|floatformat:3 }} m³ in candidate layouts</p>
 {% if snapshot.container_id != 'custom_dry' and snapshot.container_id != 'auto' %}
 <section id="multi-size-compare" aria-labelledby="multi-size-compare-title" hidden>
   <h3 id="multi-size-compare-title">Compare another standard size</h3>
@@ -215,7 +215,7 @@
 {% endif %}
 {% with eff=result.planning.efficiency price=result.planning.mix_pricing %}
 {% if result.planning.equipment_mode and eff.volume_pct != None %}
-<p><strong>Space used: {{ eff.volume_pct|floatformat:1 }}% · Payload used: {{ eff.payload_pct|floatformat:1 }}%</strong> · these are aggregate candidate figures, not stuffing qualification. Space uses nominal inside volume; payload uses the equipment cargo ratings, not road or axle approval.</p>
+<p><strong>Candidate fleet totals: {{ eff.volume_pct|floatformat:1 }}% nominal space and {{ eff.payload_pct|floatformat:1 }}% rated payload</strong>. Do not use these pooled figures to qualify any box. Space uses nominal inside volume; payload uses the equipment cargo ratings, not road or axle approval.</p>
 {% endif %}
 {% if price.lane_mode and price.rates_entered or price.lane_mode and price.has_locations %}
 <h3>Lane planning estimates</h3>
@@ -270,16 +270,16 @@
 {% if result.planning.comparison_options %}
 <details open><summary>Efficiency and cost comparison</summary>
 <p class="muted">These options pack the same units. An even cheaper or more efficient mix may exist outside the schedules tested.</p>
-<div class="scroll" tabindex="0" aria-label="Compared container plans"><table><thead><tr><th>Tested option</th><th>Boxes</th><th>Space used</th><th>Payload used</th><th>Entered trip estimate</th><th>View</th></tr></thead><tbody>
-{% for option in result.planning.comparison_options %}<tr><th scope="row">{% if option.goal == 'efficiency' %}Closest to both targets on the same plan{% elif option.goal == 'fewer' %}Fewer boxes, similar efficiency{% else %}Lowest fully priced comparable plan{% endif %}<br><span class="muted">{{ option.equipment|join:", " }}</span></th>
-<td>{{ option.count }}</td><td>{{ option.volume_pct|floatformat:1|default_if_none:"—" }}%</td><td>{{ option.payload_pct|floatformat:1|default_if_none:"—" }}%</td><td>{% if option.trip_cost != None %}{{ result.planning.mix_pricing.currency }} {{ option.trip_cost }}{% else %}Unknown{% endif %}</td>
+<div class="scroll" tabindex="0" aria-label="Compared container plans"><table><thead><tr><th>Tested option</th><th>Candidate boxes</th><th>Qualifying units</th><th>Fleet space</th><th>Fleet payload</th><th>Qualifying trip estimate</th><th>View</th></tr></thead><tbody>
+{% for option in result.planning.comparison_options %}<tr><th scope="row">{% if option.goal == 'efficiency' %}Best tested qualifying baseline{% elif option.goal == 'fewer' %}Fewer boxes, similar efficiency{% else %}Lowest fully priced comparable plan{% endif %}<br><span class="muted">{{ option.equipment|join:", " }}</span></th>
+<td>{{ option.count }}</td><td>{{ option.qualifying_units }}</td><td>{{ option.volume_pct|floatformat:1|default_if_none:"—" }}%</td><td>{{ option.payload_pct|floatformat:1|default_if_none:"—" }}%</td><td>{% if option.trip_cost != None %}{{ result.planning.mix_pricing.currency }} {{ option.trip_cost }}{% else %}Unknown{% endif %}</td>
 <td>{% if option.current %}Current{% else %}<form method="post" action="{% url 'multi-plan' %}" target="_blank" rel="noopener">{% csrf_token %}{% for key,value in mix_snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button type="submit" name="mix_goal" value="{{ option.goal }}">Open plan</button></form>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></details>
 {% endif %}
 
 {% if result.planning.recommended %}
   {% with r=result.planning.recommended %}
-  <p><strong>Original automatic plan:</strong> {{ r.equipment }} · {{ r.count }} containers · {{ r.placed }} placed · {{ r.remaining }} remaining · {{ r.volume|floatformat:2 }} m³ nominal inside volume.</p>
+  <p><strong>Original automatic plan:</strong> {{ r.equipment }} · {{ r.count }} candidate containers · {{ r.placed }} units in layouts · {{ r.remaining }} remaining · {{ r.volume|floatformat:2 }} m³ nominal inside volume.</p>
   {% if r.remaining_ids %}<p>Original remaining unit IDs: {{ r.remaining_ids|join:", " }}.</p>{% endif %}
   {% endwith %}
   <form method="post" action="{% url 'multi-plan' %}">{% csrf_token %}{% for key,value in mix_snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button type="submit">Back to original recommendation</button></form>

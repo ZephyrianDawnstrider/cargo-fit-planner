@@ -52,7 +52,7 @@
     return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
   }
   function render(data) {
-    summary.textContent = `${data.equipment} · ${data.used} containers found · ${data.placed} units placed · ${data.remaining} remaining · ${data.weight} kg placed · ${data.volume} m³ placed`;
+    summary.textContent = `${data.equipment} · ${data.used} candidate containers · ${data.placed} units in layouts · ${data.remaining} remaining · ${data.weight} kg / ${data.volume} m³ in candidate layouts`;
     baseline.hidden = false;
   }
   let pending;
