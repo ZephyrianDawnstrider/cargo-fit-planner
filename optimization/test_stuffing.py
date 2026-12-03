@@ -220,3 +220,36 @@ class StuffingTests(SimpleTestCase):
         self.assertCountEqual([unit['item_id'] for box in two['loads'] for unit in box['placed']],
                               ['A-001', 'B-001', 'C-001'])
         self.assertEqual(two['unplaced'], [])
+
+    def test_each_box_must_independently_meet_both_targets_to_be_quoted(self):
+        for first_weight, expected in ((940, 0), (960, 1)):
+            with self.subTest(first_weight=first_weight):
+                data = {
+                    **self.data(),
+                    'cargo_csv': chr(10).join((
+                        'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation',
+                        f'A,Long crate,4850,2000,2000,{first_weight},1,false,fixed',
+                        'B,Short crate,4700,2000,2000,970,1,false,fixed', '',
+                    )),
+                    'volume_buffer_mode': 'absolute', 'max_volume_m3': '20',
+                    'weight_buffer_mode': 'absolute', 'max_weight_kg': '1000',
+                }
+                response = self.client.post('/multi/', data)
+                self.assertContains(response, f'{expected} stuffed container')
+                snapshot = response.context['snapshot']
+                exported = self.client.post('/multi/export/json/', snapshot).json()
+                first, second = [load['stuffing'] for load in exported['loads']]
+                self.assertEqual([(box['effective_volume_m3'], box['effective_payload_kg'])
+                                  for box in (first, second)], [(20, 1000), (20, 1000)])
+                self.assertEqual((first['volume_used_percent'], first['weight_used_percent']),
+                                 (97, first_weight / 10))
+                self.assertEqual((second['volume_used_percent'], second['weight_used_percent']), (94, 97))
+                self.assertEqual(first['status'], 'qualifies' if expected else 'pending')
+                self.assertEqual(second['status'], 'pending')
+                self.assertEqual(exported['stuffing']['stuffed_containers'], expected)
+                self.assertEqual(exported['stuffing']['pending_units'], 2 - expected)
+                self.assertEqual(exported['pricing']['amount'], '100.25' if expected else None)
+                quotes = self.csv('/multi/export/quotes/', snapshot)
+                self.assertEqual([row['load_number'] for row in quotes], ['1'] if expected else [])
+                button = 'Export freight by container CSV'
+                (self.assertContains if expected else self.assertNotContains)(response, button)
