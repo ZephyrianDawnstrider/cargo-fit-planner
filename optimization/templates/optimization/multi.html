@@ -59,11 +59,28 @@
 </div>
 <details id="advanced-options"{% if error_field == 'advanced-options' %} open{% endif %}>
 <summary>Advanced Options</summary>
-<p>Each box must reach both minimums. We deduct 3% from its internal volume for shape, then apply your extra buffer to the remainder. Weight uses the selected equipment's net cargo payload.</p>
+<p>Each box must reach both minimums against its adjusted capacity. Choose one reserve method per dimension. Volume starts at internal space minus 3% for shape; weight starts at the selected equipment's net cargo payload. An absolute maximum applies to each box and never increases a smaller box's cap. These settings do not check road or axle limits.</p>
 <div class="grid">
 <label>Minimum volume efficiency (%) <input name="minimum_volume_percent" type="number" min="0" max="100" step="0.01" required value="{{ snapshot.minimum_volume_percent }}"></label>
 <label>Minimum weight efficiency (%) <input name="minimum_weight_percent" type="number" min="0" max="100" step="0.01" required value="{{ snapshot.minimum_weight_percent }}"></label>
-<label>Additional volume buffer (%) <input name="volume_buffer_percent" type="number" min="0" max="99.99" step="0.01" required value="{{ snapshot.volume_buffer_percent }}"></label>
+</div>
+<div class="grid">
+<fieldset data-reserve-mode><legend>Volume buffer</legend>
+<label>Volume buffer method <select name="volume_buffer_mode">
+<option value="percent"{% if snapshot.volume_buffer_mode == 'percent' %} selected{% endif %}>Reserve a percentage</option>
+<option value="absolute"{% if snapshot.volume_buffer_mode == 'absolute' %} selected{% endif %}>Set maximum usable volume</option>
+</select></label>
+<label data-reserve-input="percent">Volume reserve (%) <input name="volume_buffer_percent" type="number" min="0" max="99.99" step="0.01" value="{{ snapshot.volume_buffer_percent }}"></label>
+<label data-reserve-input="absolute">Maximum usable volume (m³) <input name="max_volume_m3" type="number" min="0.001" max="999999999.999" step="0.001" value="{{ snapshot.max_volume_m3 }}"></label>
+</fieldset>
+<fieldset data-reserve-mode><legend>Weight buffer</legend>
+<label>Weight buffer method <select name="weight_buffer_mode">
+<option value="percent"{% if snapshot.weight_buffer_mode == 'percent' %} selected{% endif %}>Reserve a percentage</option>
+<option value="absolute"{% if snapshot.weight_buffer_mode == 'absolute' %} selected{% endif %}>Set maximum cargo weight</option>
+</select></label>
+<label data-reserve-input="percent">Weight reserve (%) <input name="weight_buffer_percent" type="number" min="0" max="99.99" step="0.01" value="{{ snapshot.weight_buffer_percent }}"></label>
+<label data-reserve-input="absolute">Maximum cargo weight (kg) <input name="max_weight_kg" type="number" min="0.001" max="999999999.999" step="0.001" value="{{ snapshot.max_weight_kg }}"></label>
+</fieldset>
 </div>
 </details>
 <details{% if snapshot.container_id != 'auto' or has_measured %} open{% endif %}><summary>Equipment settings (optional)</summary>
@@ -298,7 +315,7 @@
 </div>
 <p class="muted">The item CSV leaves freight amounts and quote details blank. Lane estimates and scoped carrier quotes are separate. Do not add them unless you have checked that their charges do not overlap. Held and remaining units are excluded from freight estimates.</p></section>
 {% for load in result.loads %}<section class="panel"><h2>Container {{ load.load_number }} · {{ load.container.name }}</h2><p>{{ load.totals.placed_count }} units · {{ load.totals.placed_weight_kg }} kg · {{ load.totals.placed_volume_m3|floatformat:3 }} m³ measured gross cargo volume.</p>
-<p class="stuffing-status"><strong>{% if load.stuffing.status == 'qualifies' %}Meets stuffing targets{% else %}Provisional: cargo waiting{% endif %}</strong> · Adjusted volume {{ load.stuffing.volume_used_percent|floatformat:2 }}% of {{ load.stuffing.effective_volume_m3|floatformat:3 }} m³ (minimum {{ result.stuffing.minimum_volume_percent|floatformat:2 }}%); payload {{ load.stuffing.weight_used_percent|floatformat:2 }}% (minimum {{ result.stuffing.minimum_weight_percent|floatformat:2 }}%).{% if 'above_adjusted_volume_capacity' in load.stuffing.reasons %} This layout exceeds your adjusted volume capacity.{% endif %}</p>
+<p class="stuffing-status"><strong>{% if load.stuffing.status == 'qualifies' %}Meets stuffing targets{% else %}Provisional: cargo waiting{% endif %}</strong> · Adjusted volume {{ load.stuffing.volume_used_percent|floatformat:2 }}% of {{ load.stuffing.effective_volume_m3|floatformat:3 }} m³ (minimum {{ result.stuffing.minimum_volume_percent|floatformat:2 }}%); adjusted payload {{ load.stuffing.weight_used_percent|floatformat:2 }}% of {{ load.stuffing.effective_payload_kg|floatformat:3 }} kg (minimum {{ result.stuffing.minimum_weight_percent|floatformat:2 }}%).{% if 'above_adjusted_volume_capacity' in load.stuffing.reasons %} This layout exceeds your adjusted volume capacity.{% endif %}</p>
 <p>Payload: {{ load.totals.placed_weight_kg }} / {{ load.capacity.payload_limit_kg }} kg ({{ load.capacity.payload_used_percent }}% used; {{ load.capacity.payload_remaining_kg }} kg remaining). Nominal volume: {{ load.totals.placed_volume_m3|floatformat:3 }} / {{ load.capacity.nominal_volume_m3|floatformat:3 }} m³ ({{ load.capacity.nominal_volume_used_percent }}% used; {{ load.capacity.nominal_volume_remaining_m3|floatformat:3 }} m³ remaining).</p><p class="muted">{{ load.capacity.notice }}</p>
 {% if load.pricing.status == 'estimate' %}<p>Scoped carrier quote: {{ load.pricing.currency }} {{ load.pricing.amount }}</p>{% else %}<p>Scoped carrier quote unavailable: {{ load.pricing.reason }}</p>{% endif %}
 {% if load.allowances %}<p class="notice">{{ load.allowances.notice }}</p>{% endif %}
@@ -333,7 +350,7 @@
 <div class="scroll" tabindex="0" aria-label="Container {{ load.load_number }} item coordinates"><table><thead><tr><th>Load step</th><th>Unit ID</th><th>Source ID</th><th>Name</th><th>X, Y, Z mm</th><th>DX, DY, DZ mm</th><th>Gross kg</th><th>Mass above kg</th></tr></thead><tbody>{% for p in load.placed %}<tr><td>{{ p.loading_order|default_if_none:'—' }}</td><td>{{ p.item_id }}</td><td>{{ p.source_item_id }}</td><td>{{ p.name }}</td><td>{{ p.x }}, {{ p.y }}, {{ p.z }}</td><td>{{ p.dx }}, {{ p.dy }}, {{ p.dz }}</td><td>{{ p.weight_kg }}</td><td>{{ p.supported_cargo_kg|default:0 }}</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}
 <section class="panel" id="remaining-cargo"><h2>Remaining cargo and review holds</h2>
 {% if result.remaining_replan_count %}<div class="exports"><form method="post" action="{% url 'multi-export-csv' %}">{% csrf_token %}{% for key,value in snapshot.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button name="remaining_only" value="yes">Download remaining cargo CSV</button></form></div>
-<p class="muted">This CSV includes {{ result.remaining_replan_count }} waiting or unassigned unit{{ result.remaining_replan_count|pluralize }} and excludes qualifying units and manual holds. Check each reason before replanning: repeating the same equipment will not fix a door or inside-dimension limit.</p>{% endif %}{% if result.unplaced %}<div class="scroll" tabindex="0" aria-label="Remaining cargo"><table><thead><tr><th>Unit ID</th><th>Name</th><th>Reason</th><th>Gross kg</th><th>Special handling</th></tr></thead><tbody>{% for p in result.unplaced %}<tr><td>{{ p.item_id }}</td><td>{{ p.name }}</td><td>{% if p.reason == "equipment_mix_exhausted" %}Not assigned in the tested mix{% if p.last_attempt.reason == "door_or_container_dimensions" %}<div>In the last attempted box ({{ p.last_attempt.equipment }}), no permitted orientation passed the geometric limits. {% for attempt in p.dimension_failures %}<span>{{ attempt.orientation }}: {{ attempt.blockers|join:"; " }}. </span>{% endfor %}</div>{% elif p.last_attempt.reason == "adjusted_volume_limit" %}<div>The last attempted box reached its adjusted volume capacity.</div>{% endif %}{% elif p.reason == "door_or_container_dimensions" %}No permitted orientation passed the selected geometric limits. {% for attempt in p.dimension_failures %}<span>{{ attempt.orientation }}: {{ attempt.blockers|join:"; " }}. </span>{% endfor %}<div>Check the cargo measurements and compare equipment with the required inside and door clearances.</div>{% elif p.reason == "adjusted_volume_limit" %}Not assigned within the adjusted volume capacity; review other equipment or wait for a later shipment.{% elif p.reason == "orientation_search_limit" %}The placement-search limit was reached for at least one permitted orientation; this cargo may still fit. {% else %}{{ p.reason }}{% endif %}{% if p.observed_support_blocker %}<div>{{ p.observed_support_blocker.message }}</div>{% endif %}</td><td>{{ p.weight_kg }}</td><td>{% if p.is_dg %}DG hold; declaration {{ p.dg_declaration_reference|default:'unknown' }}. {% endif %}{% if p.requires_temperature_control %}Temperature-control hold: {{ p.temperature_min_c|default_if_none:'unknown' }} to {{ p.temperature_max_c|default_if_none:'unknown' }} °C, source {{ p.handling_source|default:'unknown' }}.{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>No units remain. This still does not constitute transport approval.</p>{% endif %}<p class="muted">No placement found is a heuristic result, not proof that another loading arrangement cannot fit. Full handling declarations and source references are retained in exports.</p></section>
+<p class="muted">This CSV includes {{ result.remaining_replan_count }} waiting or unassigned unit{{ result.remaining_replan_count|pluralize }} and excludes qualifying units and manual holds. Check each reason before replanning: repeating the same equipment will not fix a door or inside-dimension limit.</p>{% endif %}{% if result.unplaced %}<div class="scroll" tabindex="0" aria-label="Remaining cargo"><table><thead><tr><th>Unit ID</th><th>Name</th><th>Reason</th><th>Gross kg</th><th>Special handling</th></tr></thead><tbody>{% for p in result.unplaced %}<tr><td>{{ p.item_id }}</td><td>{{ p.name }}</td><td>{% if p.reason == "equipment_mix_exhausted" %}Not assigned in the tested mix{% if p.last_attempt.reason == "door_or_container_dimensions" %}<div>In the last attempted box ({{ p.last_attempt.equipment }}), no permitted orientation passed the geometric limits. {% for attempt in p.dimension_failures %}<span>{{ attempt.orientation }}: {{ attempt.blockers|join:"; " }}. </span>{% endfor %}</div>{% elif p.last_attempt.reason == "adjusted_volume_limit" %}<div>The last attempted box reached its adjusted volume capacity.</div>{% elif p.last_attempt.reason == "adjusted_payload_limit" %}<div>The last attempted box reached its adjusted payload capacity.</div>{% endif %}{% elif p.reason == "door_or_container_dimensions" %}No permitted orientation passed the selected geometric limits. {% for attempt in p.dimension_failures %}<span>{{ attempt.orientation }}: {{ attempt.blockers|join:"; " }}. </span>{% endfor %}<div>Check the cargo measurements and compare equipment with the required inside and door clearances.</div>{% elif p.reason == "adjusted_volume_limit" %}Not assigned within the adjusted volume capacity; review other equipment or wait for a later shipment.{% elif p.reason == "adjusted_payload_limit" %}Not assigned within the adjusted payload capacity; review other equipment or wait for a later shipment.{% elif p.reason == "orientation_search_limit" %}The placement-search limit was reached for at least one permitted orientation; this cargo may still fit. {% else %}{{ p.reason }}{% endif %}{% if p.observed_support_blocker %}<div>{{ p.observed_support_blocker.message }}</div>{% endif %}</td><td>{{ p.weight_kg }}</td><td>{% if p.is_dg %}DG hold; declaration {{ p.dg_declaration_reference|default:'unknown' }}. {% endif %}{% if p.requires_temperature_control %}Temperature-control hold: {{ p.temperature_min_c|default_if_none:'unknown' }} to {{ p.temperature_max_c|default_if_none:'unknown' }} °C, source {{ p.handling_source|default:'unknown' }}.{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>No units remain. This still does not constitute transport approval.</p>{% endif %}<p class="muted">No placement found is a heuristic result, not proof that another loading arrangement cannot fit. Full handling declarations and source references are retained in exports.</p></section>
 </div>
 {% endif %}
 {% if result.loads %}<script>{% include "optimization/loading_playback.js" %}</script>{% endif %}
@@ -417,5 +434,21 @@
 {% if snapshot.lane_example != 'yes' %}<script>
 {% include "optimization/ecb_prefill.js" %}
 </script>{% endif %}
+<script>
+for (const group of document.querySelectorAll('[data-reserve-mode]')) {
+  const mode = group.querySelector('select');
+  const update = () => {
+    for (const label of group.querySelectorAll('[data-reserve-input]')) {
+      const active = label.dataset.reserveInput === mode.value;
+      const input = label.querySelector('input');
+      label.hidden = !active;
+      input.disabled = !active;
+      input.required = active;
+    }
+  };
+  mode.addEventListener('change', update);
+  update();
+}
+</script>
 {% if result %}<script>{% include "optimization/multi_submitted_result.js" %}</script>{% endif %}
 </main></body></html>

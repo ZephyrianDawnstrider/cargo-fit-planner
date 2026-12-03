@@ -24,6 +24,7 @@ ALLOWLIST = (
     "optimization/benchmark_views.py",
     "optimization/multi_views.py",
     "optimization/multi_container.py",
+    "optimization/stuffing.py",
     "optimization/packing.py",
     "optimization/packing_watch.py",
     "optimization/loading_order.py",

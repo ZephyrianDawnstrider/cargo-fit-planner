@@ -14,9 +14,9 @@
 
 ## Multi-container stuffing targets
 
-Open **Advanced Options** to set independent per-container minimums for volume and payload (95% each by default). Adjusted volume is the published/measured internal volume, less 3% shape loss, followed by your extra volume buffer on the remainder (0% by default). The buffer does not reduce the equipment's configured net cargo payload. A plan must fit the adjusted volume cap and meet both utilization minimums to count as stuffed.
+Open **Advanced Options** to set independent per-container minimums for volume and payload (95% each by default). Volume starts with the published/measured internal volume less 3% shape loss. Weight starts with the configured net cargo payload. Independently for each, choose a reserve percentage (0% by default) or an absolute maximum in m³ or kg. A percentage applies to that box's remaining volume or net payload, respectively; an absolute maximum never raises a smaller box's original cap. Configured net cargo payload is not a verified route or axle limit.
 
-Packing stops adding cargo to a box before its adjusted volume cap. A geometric layout below either minimum is provisional. Its units remain waiting; quote exports exclude them and the full status exports identify them explicitly. Automatic mode prioritizes qualifying cargo among the equipment schedules tested, not among every possible item grouping. Meeting both targets does not establish real loading feasibility or dispatch approval.
+Packing stops adding cargo to a box before either adjusted cap. A box must meet both utilization minimums on the adjusted capacities to count as stuffed. A geometric layout below either minimum is provisional. Its units remain waiting; quote exports exclude them and the full status exports identify them explicitly. Automatic mode prioritizes qualifying cargo among the equipment schedules tested, not among every possible item grouping. Meeting both targets does not establish real loading feasibility or dispatch approval.
 
 ## Equipment and commodity references
 

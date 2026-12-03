@@ -8,7 +8,7 @@ from copy import deepcopy
 from decimal import Decimal
 from itertools import combinations
 from .packing import pack_items, _validate_items, _hold_summary, MAX_CANDIDATE_CHECKS_PER_PACK
-from .stuffing import adjusted_volume_mm3, qualifying_loads
+from .stuffing import adjusted_payload_kg, adjusted_volume_mm3, qualifying_loads
 from .allowances import _settings, _active, _equipment, _transform, _restore
 
 MAX_CONTAINERS = 5
@@ -45,6 +45,7 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
     order_options = {} if _item_order == "volume" else {"_item_order": _item_order}
     if stuffing_config is not None:
         order_options["_volume_capacity_mm3"] = int(adjusted_volume_mm3(container, stuffing_config))
+        order_options["_payload_capacity_grams"] = int(adjusted_payload_kg(container, stuffing_config) * 1000)
         if positive:
             # Tolerance envelopes govern geometry; volume utilization uses measured cargo.
             order_options["_measured_volume_mm3"] = {

@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase
 
-from .stuffing import assess, settings
+from .stuffing import adjusted_payload_kg, adjusted_volume_mm3, assess, settings
 
 
 class StuffingTests(SimpleTestCase):
@@ -102,3 +102,83 @@ class StuffingTests(SimpleTestCase):
         self.assertEqual(result['remaining_replan_count'], 3)
         self.assertEqual({item['reason'] for item in result['unplaced']}, {'adjusted_volume_limit'})
         self.assertLessEqual(result['loads'][0]['stuffing']['volume_used_percent'], 100)
+
+    def test_independent_modes_defaults_equivalence_and_physical_clamping(self):
+        box = {'inside_mm': dict(length=1000, width=1000, height=1000), 'max_payload_kg': 1000}
+        default = settings({})
+        self.assertEqual((default['minimum_volume_percent'], default['minimum_weight_percent']), (95, 95))
+        self.assertEqual((adjusted_volume_mm3(box, default), adjusted_payload_kg(box, default)), (970_000_000, 1000))
+        percent = settings({'volume_buffer_percent': '10', 'weight_buffer_percent': '10',
+                            'max_volume_m3': '0.5', 'max_weight_kg': '600'})
+        mixed = settings({'volume_buffer_mode': 'absolute', 'max_volume_m3': '0.873',
+                          'volume_buffer_percent': '99', 'weight_buffer_percent': '10'})
+        absolute = settings({'volume_buffer_mode': 'absolute', 'max_volume_m3': '0.873',
+                             'weight_buffer_mode': 'absolute', 'max_weight_kg': '900'})
+        for config in (percent, mixed, absolute):
+            self.assertEqual((adjusted_volume_mm3(box, config), adjusted_payload_kg(box, config)), (873_000_000, 900))
+        clamped = settings({'volume_buffer_mode': 'absolute', 'max_volume_m3': '100',
+                           'weight_buffer_mode': 'absolute', 'max_weight_kg': '2000'})
+        self.assertEqual((adjusted_volume_mm3(box, clamped), adjusted_payload_kg(box, clamped)), (970_000_000, 1000))
+
+    def test_buffer_values_validate_only_the_selected_mode(self):
+        invalid = (
+            {'volume_buffer_mode': 'absolute', 'max_volume_m3': ''},
+            {'volume_buffer_mode': 'absolute', 'max_volume_m3': '0'},
+            {'weight_buffer_mode': 'absolute', 'max_weight_kg': 'Infinity'},
+            {'weight_buffer_mode': 'absolute', 'max_weight_kg': '-1'},
+            {'weight_buffer_percent': '100'},
+            {'weight_buffer_mode': 'other'},
+        )
+        for values in invalid:
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                settings(values)
+        config = settings({'volume_buffer_mode': 'absolute', 'max_volume_m3': '22.5',
+                           'volume_buffer_percent': 'invalid', 'weight_buffer_percent': '1'})
+        self.assertIsNone(config['volume_buffer_percent'])
+        self.assertEqual(config['weight_buffer_percent'], 1)
+
+    def test_weight_cap_is_enforced_in_construction_and_exports_with_default_minima(self):
+        data = {
+            'cargo_csv': (
+                'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n'
+                'SLAB,Full-length crate,5896,235,2250,2000,10,false,fixed\n'
+            ),
+            'container_id': '20std', 'max_containers': '1',
+            'volume_buffer_percent': '33', 'weight_buffer_mode': 'absolute', 'max_weight_kg': '14200',
+        }
+        # 33% volume reserve permits six; the slightly looser 30% reserve permits seven.
+        six = self.client.post('/multi/', data).context['result']
+        self.assertEqual(six['totals']['placed_count'], 6)
+        response = self.client.post('/multi/', {**data, 'volume_buffer_percent': '30'})
+        self.assertContains(response, 'Not assigned within the adjusted payload capacity')
+        result = response.context['result']
+        self.assertEqual(result['stuffing']['stuffed_units'], 7)
+        load = result['loads'][0]
+        self.assertEqual(load['totals']['placed_weight_kg'], 14000)
+        self.assertEqual(load['totals']['placed_volume_m3'], 21.82257)
+        self.assertEqual(load['stuffing']['effective_payload_kg'], 14200)
+        self.assertAlmostEqual(load['stuffing']['effective_volume_m3'], 22.5132300932)
+        snapshot = response.context['snapshot']
+        exported = self.client.post('/multi/export/json/', snapshot).json()
+        self.assertEqual(exported['stuffing'], result['stuffing'])
+        self.assertEqual(exported['loads'][0]['stuffing'], load['stuffing'])
+        replan = self.csv('/multi/export/csv/', {**snapshot, 'remaining_only': 'yes'})
+        self.assertEqual([(r['item_id'], r['quantity'], r['unit_indices']) for r in replan], [('SLAB', '3', '8|9|10')])
+
+    def test_absolute_caps_apply_to_each_box_in_a_mixed_fleet(self):
+        data = {
+            'cargo_csv': (
+                'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\n'
+                'SMALL,Short,5896,2350,1000,2000,1,false,fixed\n'
+                'LARGE,Long,11000,2300,1000,3000,1,false,fixed\n'
+            ),
+            'container_id': 'auto', 'max_containers': '2', 'mix_1': '20std', 'mix_2': '40std',
+            'volume_buffer_mode': 'absolute', 'max_volume_m3': '50',
+            'weight_buffer_mode': 'absolute', 'max_weight_kg': '28500',
+        }
+        response = self.client.post('/multi/', data)
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        small, large = [load['stuffing'] for load in response.context['result']['loads']]
+        self.assertAlmostEqual(small['effective_volume_m3'], 32.161757276)
+        self.assertEqual(small['effective_payload_kg'], 28200)
+        self.assertEqual((large['effective_volume_m3'], large['effective_payload_kg']), (50, 28500))

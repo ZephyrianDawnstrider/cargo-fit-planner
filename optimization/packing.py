@@ -745,6 +745,7 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
                _candidate_budget: list[int] | None = None,
                _item_order: str = "volume",
                _volume_capacity_mm3: int | None = None,
+               _payload_capacity_grams: int | None = None,
                _measured_volume_mm3: dict[str, int] | None = None) -> dict[str, Any]:
     """Pack eligible units for one selected dry container profile.
 
@@ -798,6 +799,9 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
         if not _fits_door_and_container(item, container):
             unplaced.append({**item, "reason": "door_or_container_dimensions",
                              "dimension_failures": _dimension_failures(item, container)})
+            continue
+        if _payload_capacity_grams is not None and payload_grams + item_grams > _payload_capacity_grams:
+            unplaced.append({**item, "reason": "adjusted_payload_limit"})
             continue
         item_mm3 = (_measured_volume_mm3[item["item_id"]] if _measured_volume_mm3 is not None
                     else item["length_mm"] * item["width_mm"] * item["height_mm"])

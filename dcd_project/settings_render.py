@@ -53,7 +53,8 @@ DATABASES = {"default": {"ENGINE": "django.db.backends.dummy"}}
 DATABASE_ROUTERS = []
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 800 * 1024
-DATA_UPLOAD_MAX_NUMBER_FIELDS = 96
+# Bounded multi-container exports include the selected reserve controls and a submit flag.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 104
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 FILE_UPLOAD_MAX_MEMORY_SIZE = 300 * 1024
 

@@ -16,11 +16,11 @@ from django.views.decorators.http import require_http_methods, require_POST
 from .loading_order import loading_order
 from .packing import CONTAINERS, CSV_HEADERS, OPTIONAL_CSV_HEADERS, CsvValidationError, parse_csv
 from .pricing import RATE_FIELDS, quote_fields, estimate
-from .stuffing import FIELDS as STUFFING_FIELDS, SHAPE_LOSS, assess, qualifying_loads, settings as stuffing_settings
+from .stuffing import DEFAULTS as STUFFING_DEFAULTS, SHAPE_LOSS, assess, qualifying_loads, settings as stuffing_settings
 from . import mvp_views as single
 
 INPUT_FIELDS = ('cargo_csv', 'container_id', 'max_containers', 'custom_profile_json',
-                'allowances_json', 'packing_watch', 'measured_equipment_json', *STUFFING_FIELDS, *single.SHIPMENT_FIELDS, *RATE_FIELDS)
+                'allowances_json', 'packing_watch', 'measured_equipment_json', *STUFFING_DEFAULTS, *single.SHIPMENT_FIELDS, *RATE_FIELDS)
 MIX_FIELDS = tuple(f'mix_{n}' for n in range(1, 6))
 MEASURED_LABELS = {
     'name':'Equipment name', 'length':'Inside length (mm)', 'width':'Inside width (mm)',
@@ -422,7 +422,7 @@ def _plan(data, *, fetch_ecb=True):
     stuffed_units = sum(len(load['placed']) for load in qualified)
     unpriced = totals['input_count'] - stuffed_units
     result['stuffing'] = {
-        **{key: float(value) for key,value in stuffing.items()},
+        **{key: float(value) if isinstance(value, Decimal) else value for key,value in stuffing.items()},
         'shape_loss_percent': float(SHAPE_LOSS), 'stuffed_containers': len(qualified),
         'stuffed_units': stuffed_units, 'pending_units': totals['placed_count'] - stuffed_units,
     }
@@ -480,7 +480,7 @@ def _plan(data, *, fetch_ecb=True):
 
 def _context(data=None):
     snapshot = {field: '' for field in SNAPSHOT_FIELDS}
-    snapshot.update({key: meta[0] for key,meta in STUFFING_FIELDS.items()})
+    snapshot.update(STUFFING_DEFAULTS)
     snapshot.update(container_id='auto', max_containers='5',mix_cost_scope='road',sea_display_currency='USD',fx_mode='ecb')
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
