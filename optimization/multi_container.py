@@ -8,7 +8,7 @@ from copy import deepcopy
 from decimal import Decimal
 from itertools import combinations
 from .packing import pack_items, _validate_items, _hold_summary, MAX_CANDIDATE_CHECKS_PER_PACK
-from .stuffing import adjusted_payload_kg, adjusted_volume_mm3, qualifying_loads
+from .stuffing import adjusted_payload_kg, adjusted_volume_mm3, assess, qualifying_loads
 from .allowances import _settings, _active, _equipment, _transform, _restore
 
 MAX_CONTAINERS = 5
@@ -51,21 +51,36 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
             order_options["_measured_volume_mm3"] = {
                 item["item_id"]: item["length_mm"] * item["width_mm"] * item["height_mm"] for item in original
             }
-    while pending and len(loads) < max_containers:
+    def place(cargo):
         if positive:
-            transformed, profile = _transform(pending, container, config)
+            transformed, profile = _transform(cargo, container, config)
             packed = pack_items(transformed, 'custom_dry', custom_profile=profile, _candidate_budget=budget, **order_options)
-            packed = _restore(packed, pending, container, config)
-        else:
-            packed = pack_items(pending, container_id, custom_profile=custom_profile, _candidate_budget=budget, **order_options)
+            return _restore(packed, cargo, container, config)
+        return pack_items(cargo, container_id, custom_profile=custom_profile, _candidate_budget=budget, **order_options)
+
+    def terminal(unit):
+        # Cumulative limits can be resolved in another box; impossible envelope, excess unit weight, or holds cannot.
+        return (unit['reason'] in ('manual_compliance_hold', 'temperature_control_manual_hold',
+                                   'door_or_container_dimensions') or unit['weight_kg'] > container['max_payload_kg'])
+
+    while pending and len(loads) < max_containers:
+        packed = place(pending)
+        if (stuffing_config is not None and budget[0] and packed['placed']
+                and assess(packed, stuffing_config)['status'] != 'qualifies'
+                and any(not terminal(unit)
+                        and unit['length_mm'] * unit['width_mm'] * unit['height_mm'] <= order_options['_volume_capacity_mm3']
+                        and int(round(unit['weight_kg'] * 1000)) <= order_options['_payload_capacity_grams']
+                        for unit in packed['unplaced'])):
+            # One alternative per underfilled box, charged to the same geometric search budget.
+            # Leave the skipped unit eligible for the next box only if the new layout qualifies.
+            skipped = packed['placed'][0]['item_id']
+            trial = place([unit for unit in pending if unit['item_id'] != skipped])
+            if trial['placed'] and assess(trial, stuffing_config)['status'] == 'qualifies':
+                trial['unplaced'].append({**originals[skipped], 'reason': 'deferred_for_qualifying_load'})
+                packed = trial
         retry = []
         for unit in packed['unplaced']:
-            # A cumulative per-load payload limit may be solved in a new load;
-            # an individually overweight unit or impossible envelope cannot.
-            terminal = (unit['reason'] in ('manual_compliance_hold', 'temperature_control_manual_hold',
-                                          'door_or_container_dimensions')
-                        or unit['weight_kg'] > container['max_payload_kg'])
-            if terminal:
+            if terminal(unit):
                 final_unplaced.append(unit)
             else:
                 retry.append(unit)

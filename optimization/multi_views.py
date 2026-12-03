@@ -719,7 +719,7 @@ def _export(request, kind):
             watcher = result.get('watcher') or {}
             planning_fields = {
                 'planning_stop_reason': result['planning']['stop_reason'],
-                'planning_selected_method': result['planning'].get('equipment_mode') or ('watcher_trial' if watcher.get('status') == 'adopted' else 'baseline'),
+                'planning_selected_method': result['planning'].get('equipment_mode') or ('watcher_trial' if watcher.get('status') in ('adopted', 'adopted_qualifying') else 'baseline'),
                 'watcher_status': watcher.get('status', 'not_requested'),
                 'watcher_baseline_placed': watcher.get('baseline_placed', result['totals']['placed_count']),
                 'watcher_baseline_containers': watcher.get('baseline_containers', len(result['loads'])),

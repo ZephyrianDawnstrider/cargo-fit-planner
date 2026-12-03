@@ -4,11 +4,13 @@ from collections import Counter
 from .manual_layout import validate_manual_layout
 from .multi_container import pack_multiple
 from .packing import _hold_summary, _validate_items
+from .stuffing import qualifying_loads
 
 WATCH_CHECKS = 20_000
 MESSAGES = {
     'adopted': 'Footprint-first placed more units and passed independent layout checks.',
-    'no_gain': 'Footprint-first placed the same number or fewer. Kept the original plan.',
+    'adopted_qualifying': 'Footprint-first put more units into boxes meeting both targets and passed independent layout checks.',
+    'no_gain': 'Footprint-first did not improve the qualifying-first packing result. Kept the original plan.',
     'nothing_to_retry': 'No packing leftovers to retry. Special-handling holds stay on hold.',
     'allowances_not_supported': 'Kept the original plan. This comparison does not yet independently verify positive clearance allowances.',
     'budget_exhausted': 'The trial reached its search limit. Kept the original plan.',
@@ -88,8 +90,14 @@ def pack_with_watch(items, container_id='20std', *, max_containers=2, **options)
             else:
                 count = validate_plan(trial, items, max_containers, baseline['container'])
                 meta.update(trial_placed=count, trial_containers=len(trial['loads']))
-                status = 'adopted' if count > meta['baseline_placed'] else 'no_gain'
-                if status == 'adopted':
+                config = options.get('stuffing_config')
+                gain = 0
+                if config is not None:
+                    gain = (sum(len(load['placed']) for load in qualifying_loads(trial, config))
+                            - sum(len(load['placed']) for load in qualifying_loads(baseline, config)))
+                status = ('adopted_qualifying' if gain > 0 else
+                          'adopted' if gain == 0 and count > meta['baseline_placed'] else 'no_gain')
+                if status in ('adopted', 'adopted_qualifying'):
                     result = trial
         except TimeoutError:
             status = 'time_limit'

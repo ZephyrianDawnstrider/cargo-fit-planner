@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from decimal import Decimal
 
 from django.test import SimpleTestCase
@@ -182,3 +183,40 @@ class StuffingTests(SimpleTestCase):
         self.assertAlmostEqual(small['effective_volume_m3'], 32.161757276)
         self.assertEqual(small['effective_payload_kg'], 28200)
         self.assertEqual((large['effective_volume_m3'], large['effective_payload_kg']), (50, 28500))
+
+    def test_underfilled_preview_tries_one_alternative_and_preserves_all_units(self):
+        profile = dict(name='Synthetic slab box', inside_mm=dict(length=10000, width=1000, height=1000),
+                       door_mm=dict(width=1000, height=1000), max_payload_kg=1000,
+                       dimensions_source=dict(kind='user_measurement', reference='Synthetic QA'))
+        manifest = chr(10).join((
+            'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation',
+            'A,Large slab,5820,1000,1000,350,1,false,fixed',
+            'B,Middle slab,4850,1000,1000,500,1,false,fixed',
+            'C,Small slab,4462,1000,1000,460,1,false,fixed', '',
+        ))
+        data = {'container_id': 'custom_dry', 'custom_profile_json': json.dumps(profile),
+                'max_containers': '1', 'cargo_csv': manifest}
+        response = self.client.post('/multi/', data)
+        self.assertContains(response, '1 stuffed container')
+        self.assertContains(response, 'Deferred to keep a box meeting both stuffing targets')
+        result = response.context['result']
+        load = result['loads'][0]
+        self.assertEqual((load['stuffing']['volume_used_percent'], load['stuffing']['weight_used_percent']), (96, 96))
+        self.assertEqual((load['totals']['placed_volume_m3'], load['totals']['placed_weight_kg']), (9.312, 960))
+        self.assertEqual({unit['item_id'] for unit in load['placed']}, {'B-001', 'C-001'})
+        self.assertEqual([item['item_id'] for item in result['unplaced']], ['A-001'])
+        self.assertEqual(result['stuffing']['stuffed_units'], 2)
+        self.assertEqual(result['remaining_replan_count'], 1)
+        self.assertLessEqual(result['planning']['candidate_checks_used'], result['planning']['candidate_budget'])
+        snapshot = response.context['snapshot']
+        self.assertCountEqual([(row['item_id'], row['status']) for row in self.csv('/multi/export/csv/', snapshot)],
+                              [('A-001', 'unplaced'), ('B-001', 'placed'), ('C-001', 'placed')])
+        replan = self.csv('/multi/export/csv/', {**snapshot, 'remaining_only': 'yes'})
+        self.assertEqual([(row['item_id'], row['quantity'], row['unit_indices']) for row in replan], [('A', '1', '1')])
+
+        two = self.client.post('/multi/', {**data, 'max_containers': '2'}).context['result']
+        self.assertEqual(two['stuffing']['stuffed_units'], 2)
+        self.assertEqual(two['stuffing']['pending_units'], 1)
+        self.assertCountEqual([unit['item_id'] for box in two['loads'] for unit in box['placed']],
+                              ['A-001', 'B-001', 'C-001'])
+        self.assertEqual(two['unplaced'], [])
