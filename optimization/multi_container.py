@@ -8,6 +8,7 @@ from copy import deepcopy
 from decimal import Decimal
 from itertools import combinations
 from .packing import pack_items, _validate_items, _hold_summary, MAX_CANDIDATE_CHECKS_PER_PACK
+from .stuffing import adjusted_volume_mm3, qualifying_loads
 from .allowances import _settings, _active, _equipment, _transform, _restore
 
 MAX_CONTAINERS = 5
@@ -20,7 +21,7 @@ NOTICE = ('Sequential identical-equipment packing heuristic, not a minimum-conta
 
 def pack_multiple(items, container_id='20std', *, custom_profile=None, max_containers=2,
                   allocation=None, allowances=None, _item_order="volume",
-                  _max_candidate_checks=None):
+                  _max_candidate_checks=None, stuffing_config=None):
     if type(max_containers) is not int or not 1 <= max_containers <= MAX_CONTAINERS:
         raise ValueError('max_containers must be an integer from 1 to 5')
     if allocation is not None:
@@ -42,6 +43,13 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
     budget = [_max_candidate_checks]
     stop_reason = 'all_eligible_cargo_placed'
     order_options = {} if _item_order == "volume" else {"_item_order": _item_order}
+    if stuffing_config is not None:
+        order_options["_volume_capacity_mm3"] = int(adjusted_volume_mm3(container, stuffing_config))
+        if positive:
+            # Tolerance envelopes govern geometry; volume utilization uses measured cargo.
+            order_options["_measured_volume_mm3"] = {
+                item["item_id"]: item["length_mm"] * item["width_mm"] * item["height_mm"] for item in original
+            }
     while pending and len(loads) < max_containers:
         if positive:
             transformed, profile = _transform(pending, container, config)
@@ -114,7 +122,7 @@ def pack_multiple(items, container_id='20std', *, custom_profile=None, max_conta
     return result
 
 
-def pack_equipment_mix(items, catalog, schedule, *, allowances=None, budget=25000):
+def pack_equipment_mix(items, catalog, schedule, *, allowances=None, budget=25000, stuffing_config=None):
     """Repack once through a measured or published dry-box inventory."""
     original = _validate_items(items)
     pending = original
@@ -129,7 +137,7 @@ def pack_equipment_mix(items, catalog, schedule, *, allowances=None, budget=2500
             break
         container_id, custom = catalog[code]
         result = pack_multiple(pending, container_id, custom_profile=custom, max_containers=1,
-                               allowances=allowances, _max_candidate_checks=budget)
+                               allowances=allowances, _max_candidate_checks=budget, stuffing_config=stuffing_config)
         budget -= result['planning']['candidate_checks_used']
         if result['loads']:
             load = result['loads'][0]
@@ -177,18 +185,19 @@ TARGET_UTILIZATION = 95.0
 EFFICIENCY_TOLERANCE = 2.0  # percentage points per measure, not an optimization guarantee
 
 
-def mix_metrics(result, trip_rates=None):
+def mix_metrics(result, trip_rates=None, stuffing_config=None):
     loads, totals = result['loads'], result['totals']
     volume = sum(_nominal_mm3(load['container']) for load in loads)/1e9
     payload = sum(load['container']['max_payload_kg'] for load in loads)
     volume_pct = totals['placed_volume_m3']/volume*100 if volume else None
     payload_pct = totals['placed_weight_kg']/payload*100 if payload else None
     rates = trip_rates or {}
-    known = bool(loads) and all(load['equipment_key'] in rates for load in loads)
-    cents = int(sum(rates[load['equipment_key']] for load in loads)+Decimal('0.5')) if known else None
+    eligible = qualifying_loads(result, stuffing_config) if stuffing_config is not None else loads
+    known = bool(eligible) and all(load['equipment_key'] in rates for load in eligible)
+    cents = int(sum(rates[load['equipment_key']] for load in eligible)+Decimal('0.5')) if known else None
     return {'volume_pct':volume_pct,'payload_pct':payload_pct,'inside_volume_m3':volume,
             'payload_capacity_kg':payload,'unused_volume_m3':max(0,volume-totals['placed_volume_m3']),
-            'trip_cost_cents':cents}
+            'trip_cost_cents':cents, 'qualifying_units':sum(len(load['placed']) for load in eligible)}
 
 
 def _nominal_mm3(profile):
@@ -196,20 +205,26 @@ def _nominal_mm3(profile):
     return inner['length']*inner['width']*inner['height']
 
 
-def _rank_mixes(candidates, rates, goal):
+def _rank_mixes(candidates, rates, goal, stuffing_config=None):
     def gaps(m):
         return tuple(abs(m[key]-TARGET_UTILIZATION) if m[key] is not None else 100
                      for key in ('volume_pct','payload_pct'))
     def efficiency(entry):
         diffs = gaps(entry[2])
         return sum(gap*gap for gap in diffs),max(diffs),len(entry[1]['loads']),entry[0]
+    qualifying = max(metrics['qualifying_units'] for _,_,metrics in candidates)
+    candidates = [entry for entry in candidates if entry[2]['qualifying_units'] == qualifying]
     count = max(r['totals']['placed_count'] for _,r,_ in candidates)
     group = [entry for entry in candidates if entry[1]['totals']['placed_count']==count]
     efficient = min(group,key=efficiency)
     assigned = lambda entry:frozenset(p['item_id'] for load in entry[1]['loads'] for p in load['placed'])
     originals = assigned(efficient)
+    def qualified_ids(entry):
+        return (frozenset(p['item_id'] for load in qualifying_loads(entry[1], stuffing_config) for p in load['placed'])
+                if stuffing_config is not None else assigned(entry))
+    original_qualified = qualified_ids(efficient)
     bound = gaps(efficient[2])
-    like_for_like = [entry for entry in group if assigned(entry)==originals
+    like_for_like = [entry for entry in group if assigned(entry)==originals and qualified_ids(entry)==original_qualified
                      and all(a <= b+EFFICIENCY_TOLERANCE+1e-9 for a,b in zip(gaps(entry[2]),bound))]
     costs = [entry for entry in like_for_like if entry[2]['trip_cost_cents'] is not None]
     least_cost = min(costs,key=lambda entry:(entry[2]['trip_cost_cents'],efficiency(entry))) if costs else None
@@ -226,8 +241,8 @@ def _rank_mixes(candidates, rates, goal):
 
 
 def select_equipment_mix(items, catalog, *, max_containers, allowances=None, budget=75000,
-                         trip_rates=None, goal=''):
-    """Bounded dry-box comparison: keep cargo coverage before dual utilization."""
+                         trip_rates=None, goal='', stuffing_config=None):
+    """Compare bounded dry-box candidates, favoring qualifying cargo first."""
     volumes = {c:_nominal_mm3(_equipment(*profile)) for c,profile in catalog.items()}
     sizes = sorted(catalog, key=lambda c:(volumes[c], c))
     schedules = [(c,)*max_containers for c in sizes]
@@ -248,10 +263,10 @@ def select_equipment_mix(items, catalog, *, max_containers, allowances=None, bud
     candidates = []
     for index, schedule in enumerate(schedules):
         this_budget = min(2*share,remaining) if index == len(schedules)-1 else share
-        result = pack_equipment_mix(items,catalog,schedule,allowances=allowances,budget=this_budget)
+        result = pack_equipment_mix(items,catalog,schedule,allowances=allowances,budget=this_budget,stuffing_config=stuffing_config)
         remaining -= this_budget-result['planning'].pop('candidate_checks_remaining')
-        candidates.append((index,result,mix_metrics(result,trip_rates)))
-    selected,options = _rank_mixes(candidates,trip_rates,goal)
+        candidates.append((index,result,mix_metrics(result,trip_rates,stuffing_config)))
+    selected,options = _rank_mixes(candidates,trip_rates,goal,stuffing_config)
     _,chosen,metrics = selected
     chosen['planning'].update(candidate_budget=budget,candidate_checks_used=budget-remaining,
                               equipment_schedules_tested=len(schedules), goal=goal if any(key==goal for key,_ in options) else '',

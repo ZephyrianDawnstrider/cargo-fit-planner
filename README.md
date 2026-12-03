@@ -12,6 +12,12 @@
 2. Inspect the 3D layout and leftover list. Export CSV or JSON to inspect the placements.
 3. Open **Packing benchmark** for the comparison. On the multi-container planner, **Try packing more units** runs an optional, bounded second attempt.
 
+## Multi-container stuffing targets
+
+Open **Advanced Options** to set independent per-container minimums for volume and payload (95% each by default). Adjusted volume is the published/measured internal volume, less 3% shape loss, followed by your extra volume buffer on the remainder (0% by default). The buffer does not reduce the equipment's configured net cargo payload. A plan must fit the adjusted volume cap and meet both utilization minimums to count as stuffed.
+
+Packing stops adding cargo to a box before its adjusted volume cap. A geometric layout below either minimum is provisional. Its units remain waiting; quote exports exclude them and the full status exports identify them explicitly. Automatic mode prioritizes qualifying cargo among the equipment schedules tested, not among every possible item grouping. Meeting both targets does not establish real loading feasibility or dispatch approval.
+
 ## Equipment and commodity references
 
 The selected-container sketch updates before packing; submitted placements remain tied to the equipment used for that result. [ISO 668](https://www.iso.org/standard/76912.html) describes external classification and ratings; [BIC’s size/type guide](https://www.bic-code.org/size-type-code/) explains the ISO 6346 codes. The reefer, open top and flat rack in the equipment reference are carrier-specific examples, not supported packing modes.

@@ -743,7 +743,9 @@ def _mass_distribution(placed: list[dict[str, Any]], container: dict[str, Any]) 
 def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
                custom_profile: dict[str, Any] | None = None,
                _candidate_budget: list[int] | None = None,
-               _item_order: str = "volume") -> dict[str, Any]:
+               _item_order: str = "volume",
+               _volume_capacity_mm3: int | None = None,
+               _measured_volume_mm3: dict[str, int] | None = None) -> dict[str, Any]:
     """Pack eligible units for one selected dry container profile.
 
     Dangerous-goods units are retained as manual-compliance holds and never
@@ -768,6 +770,7 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
     placed: list[dict[str, Any]] = []
     unplaced: list[dict[str, Any]] = []
     payload_grams = 0
+    volume_mm3 = 0
     max_payload_grams = int(round(container["max_payload_kg"] * 1000))
     if _candidate_budget is not None and (
             not isinstance(_candidate_budget, list) or len(_candidate_budget) != 1
@@ -796,6 +799,11 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
             unplaced.append({**item, "reason": "door_or_container_dimensions",
                              "dimension_failures": _dimension_failures(item, container)})
             continue
+        item_mm3 = (_measured_volume_mm3[item["item_id"]] if _measured_volume_mm3 is not None
+                    else item["length_mm"] * item["width_mm"] * item["height_mm"])
+        if _volume_capacity_mm3 is not None and volume_mm3 + item_mm3 > _volume_capacity_mm3:
+            unplaced.append({**item, "reason": "adjusted_volume_limit"})
+            continue
         if search_exhausted:
             unplaced.append({**item, "reason": "search_budget_exhausted"})
             continue
@@ -814,6 +822,7 @@ def pack_items(items: Iterable[dict[str, Any]], container_id: str = "20std", *,
             continue
         placed.append({**item, **position, "rotation_deg": 90 if position["orientation"] == "yaw" else 0})
         payload_grams += item_grams
+        volume_mm3 += item_mm3
     _annotate_supported_loads(placed)
     hold_summary = _hold_summary(unplaced)
     total_volume = sum(p["dx"] * p["dy"] * p["dz"] for p in placed) / 1_000_000_000

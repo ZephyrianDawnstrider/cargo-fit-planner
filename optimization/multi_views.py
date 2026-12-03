@@ -16,10 +16,11 @@ from django.views.decorators.http import require_http_methods, require_POST
 from .loading_order import loading_order
 from .packing import CONTAINERS, CSV_HEADERS, OPTIONAL_CSV_HEADERS, CsvValidationError, parse_csv
 from .pricing import RATE_FIELDS, quote_fields, estimate
+from .stuffing import FIELDS as STUFFING_FIELDS, SHAPE_LOSS, assess, qualifying_loads, settings as stuffing_settings
 from . import mvp_views as single
 
 INPUT_FIELDS = ('cargo_csv', 'container_id', 'max_containers', 'custom_profile_json',
-                'allowances_json', 'packing_watch', 'measured_equipment_json', *single.SHIPMENT_FIELDS, *RATE_FIELDS)
+                'allowances_json', 'packing_watch', 'measured_equipment_json', *STUFFING_FIELDS, *single.SHIPMENT_FIELDS, *RATE_FIELDS)
 MIX_FIELDS = tuple(f'mix_{n}' for n in range(1, 6))
 MEASURED_LABELS = {
     'name':'Equipment name', 'length':'Inside length (mm)', 'width':'Inside width (mm)',
@@ -266,16 +267,17 @@ def _mixed_summary(result):
     }
 
 
-def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
+def _attach_lane_pricing(plan, rates, leg_rates, meta, fx, stuffing):
     from .multi_container import mix_metrics
     planning = plan['planning']
-    metrics = planning.setdefault('efficiency',mix_metrics(plan,rates))
+    loads = qualifying_loads(plan, stuffing)
+    metrics = planning.setdefault('efficiency',mix_metrics(plan,rates,stuffing))
     metrics['trip_cost'] = _display_cost(metrics)
-    used = list(dict.fromkeys(load['equipment_key'] for load in plan['loads']))
-    metrics['leg_costs'] = _lane_cost_detail([load['equipment_key'] for load in plan['loads']],leg_rates,meta,fx)
-    if meta.get('lane_mode') and plan['loads']:
+    used = list(dict.fromkeys(load['equipment_key'] for load in loads))
+    metrics['leg_costs'] = _lane_cost_detail([load['equipment_key'] for load in loads],leg_rates,meta,fx)
+    if meta.get('lane_mode') and loads:
         metrics['partial_leg_costs'] = {'road':None, 'sea':None}
-        keys = [load['equipment_key'] for load in plan['loads']]
+        keys = [load['equipment_key'] for load in loads]
         for leg in meta['selected_legs']:
             priced = [code for code in keys if (leg,code) in leg_rates]
             if 0 < len(priced) < len(keys):
@@ -286,7 +288,7 @@ def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
     pricing_missing = {}
     figure = lambda key, label: pricing_missing.setdefault(key,label)
     if meta.get('lane_mode') and (meta['rates_entered'] or meta['has_locations']) and used:
-        by_code = {load['equipment_key']:load['container']['name'] for load in plan['loads']}
+        by_code = {load['equipment_key']:load['container']['name'] for load in loads}
         for leg in meta['selected_legs']:
             for code in used:
                 if (leg,code) not in leg_rates:
@@ -302,13 +304,13 @@ def _attach_lane_pricing(plan, rates, leg_rates, meta, fx):
         if meta['scope']=='both' and not meta['transfer_confirmed']:
             figure('lane_transfer_direction','Choose the transfer direction, match the transfer endpoint on both legs, and confirm the handoff')
     planning['mix_pricing'] = {**meta, 'missing_fields':[{'field':k,'message':v} for k,v in pricing_missing.items()]}
-    for load in plan['loads']:
+    for load in loads:
         code=load['equipment_key']
         load['planning_trip_costs'] = _lane_cost_detail([code],leg_rates,meta,fx)
         load['planning_trip_amount'] = _display_cost({'trip_cost_cents':int(rates[code]+Decimal('0.5')) if code in rates else None})
 
 
-def _select_mixed(data, items, limit, allowances, *, fetch_ecb=True):
+def _select_mixed(data, items, limit, allowances, stuffing, *, fetch_ecb=True):
     from .allowances import _active, _equipment, _settings, _transform
     from .multi_container import mix_metrics, pack_equipment_mix, select_equipment_mix, TARGET_UTILIZATION, EFFICIENCY_TOLERANCE
     catalog = _equipment_catalog(data)
@@ -335,13 +337,13 @@ def _select_mixed(data, items, limit, allowances, *, fetch_ecb=True):
         raise ValueError(f'The current clearances leave no usable envelope for: {names}. Remove that slot or edit the clearances.')
     if not usable:
         raise ValueError('The current clearances leave no usable envelope for any equipment.')
-    recommended = select_equipment_mix(items,usable,max_containers=limit,allowances=allowances,trip_rates=rates,goal='' if requested else goal)
+    recommended = select_equipment_mix(items,usable,max_containers=limit,allowances=allowances,trip_rates=rates,goal='' if requested else goal,stuffing_config=stuffing)
     if requested:
-        plan = pack_equipment_mix(items,usable,requested,allowances=allowances)
+        plan = pack_equipment_mix(items,usable,requested,allowances=allowances,stuffing_config=stuffing)
         plan['planning'].update(candidate_budget=100000, candidate_checks_used=(
             recommended['planning']['candidate_checks_used']+25000-plan['planning'].pop('candidate_checks_remaining')))
         plan['planning']['recommended'] = {**_mixed_summary(recommended), **recommended['planning']['efficiency']}
-        plan['planning']['efficiency'] = mix_metrics(plan,rates)
+        plan['planning']['efficiency'] = mix_metrics(plan,rates,stuffing)
         plan['planning']['comparison_options'] = recommended['planning']['comparison_options']
         for item in plan['planning']['comparison_options']:
             item['current'] = False
@@ -350,11 +352,11 @@ def _select_mixed(data, items, limit, allowances, *, fetch_ecb=True):
         plan = recommended
         plan['planning']['planned_mix'] = [load['equipment_key'] for load in plan['loads']]
     planning = plan['planning']
-    _attach_lane_pricing(plan,rates,leg_rates,price_meta,fx)
+    _attach_lane_pricing(plan,rates,leg_rates,price_meta,fx,stuffing)
     for option in planning['comparison_options']:
         option['trip_cost'] = _display_cost(option)
     planning.update(equipment_mode='alternative' if requested else 'automatic',
-        notice='The search places as many units as it can, then looks for both volume and payload use near 95%. Consolidation must keep the same cargo and cannot move either measure more than two percentage points further from its target. If the efficient plan has a price, consolidation cannot cost more or be unpriced. These are tested dry-box options, not a guaranteed optimum or transport approval.',
+        notice='Among the bounded equipment candidates, the planner favors more cargo in qualifying boxes before comparing total candidate placements. It does not try every cargo grouping or guarantee an optimum or transport approval.',
         target_pct=TARGET_UTILIZATION, consolidation_tolerance_pp=EFFICIENCY_TOLERANCE,
         available_equipment=[{'code':code,'name':_equipment(*profile)['name']} for code,profile in usable.items()],
         excluded_equipment=list(excluded.values()), mix_limit=limit)
@@ -393,28 +395,42 @@ def _plan(data, *, fetch_ecb=True):
     watch = data.get('packing_watch', '')
     if watch not in ('', 'on'):
         raise ValueError('Invalid packing watcher selection.')
+    try:
+        stuffing = stuffing_settings(data)
+    except ValueError as exc:
+        raise LaneInputError(str(exc), 'advanced-options') from exc
     solver = pack_with_watch if watch == 'on' else pack_multiple
-    result = (_select_mixed(data, items, int(limit), allowances,fetch_ecb=fetch_ecb) if container_id=='auto' else
+    result = (_select_mixed(data, items, int(limit), allowances, stuffing, fetch_ecb=fetch_ecb) if container_id=='auto' else
               solver(items, container_id=container_id, custom_profile=custom,
-                     max_containers=int(limit), allowances=allowances))
+                     max_containers=int(limit), allowances=allowances, stuffing_config=stuffing))
     if container_id in CONTAINERS and data.get('lane_pricing')=='yes':
         rates,leg_rates,meta,fx = _lane_pricing(data,{code:(code,None) for code in CONTAINERS},fetch_ecb=fetch_ecb)
         for load in result['loads']:
             load['equipment_key']=container_id
-        _attach_lane_pricing(result,rates,leg_rates,meta,fx)
+        _attach_lane_pricing(result,rates,leg_rates,meta,fx,stuffing)
     elif container_id=='custom_dry' and data.get('lane_pricing')=='yes' and any(data.get(key,'').strip() for key in COST_FIELDS):
         raise ValueError('Lane pricing for a measured box requires adding it to Automatic mix equipment settings first.')
     result['is_lane_example'] = data.get('lane_example')=='yes'
     single._with_unverified_floor_checks(result)
     result['shipment'] = shipment
     totals = result['totals']
-    result['freight_cargo_coverage'] = {
-        'placed_units': totals['placed_count'],
-        'total_units': totals['input_count'],
-        'excluded_units': totals['unplaced_count'],
-        'status': 'placed_cargo_only' if totals['unplaced_count'] else 'all_cargo_placed',
+    for load in result['loads']:
+        load['stuffing'] = assess(load, stuffing)
+        for item in load['placed']:
+            item['stuffing_status'] = load['stuffing']['status']
+    qualified = [load for load in result['loads'] if load['stuffing']['status'] == 'qualifies']
+    stuffed_units = sum(len(load['placed']) for load in qualified)
+    unpriced = totals['input_count'] - stuffed_units
+    result['stuffing'] = {
+        **{key: float(value) for key,value in stuffing.items()},
+        'shape_loss_percent': float(SHAPE_LOSS), 'stuffed_containers': len(qualified),
+        'stuffed_units': stuffed_units, 'pending_units': totals['placed_count'] - stuffed_units,
     }
-    result['remaining_replan_count'] = sum(
+    result['freight_cargo_coverage'] = {
+        'placed_units': stuffed_units, 'total_units': totals['input_count'], 'excluded_units': unpriced,
+        'status': 'placed_cargo_only' if unpriced else 'all_cargo_placed',
+    }
+    result['remaining_replan_count'] = result['stuffing']['pending_units'] + sum(
         item['reason'] not in ('manual_compliance_hold','temperature_control_manual_hold') for item in result['unplaced'])
     if result['planning'].get('equipment_mode'):
         result['planning']['current_mix'] = _mixed_summary(result)
@@ -433,7 +449,11 @@ def _plan(data, *, fetch_ecb=True):
             item['loading_order'] = numbers.get(item['item_id'])
             item['loading_path_status'] = order['status']
         single._with_unverified_floor_checks(load)
-        load['pricing'] = estimate(load, shipment, quote)
+        load['pricing'] = (estimate(load, shipment, quote) if load['stuffing']['status'] == 'qualifies' else {
+            'amount': None, 'currency': None, 'status': 'unpriced', 'quote': {},
+            'reason': 'The box does not meet the stuffing settings.',
+            'notice': 'Provisional cargo is not included in freight estimates.',
+        })
         inner = load['container']['inside_mm']
         volume = inner['length'] * inner['width'] * inner['height'] / 1e9
         payload = load['container']['max_payload_kg']
@@ -446,20 +466,21 @@ def _plan(data, *, fetch_ecb=True):
             'nominal_volume_used_percent': round(load['totals']['placed_volume_m3']/volume*100, 1),
             'notice': 'Nominal remaining volume is not necessarily usable space; dimensions, fragmentation, allowances and handling constraints still govern fit.',
         }
-    prices = [load['pricing'] for load in result['loads']]
+    prices = [load['pricing'] for load in qualified]
     complete = bool(prices) and all(p['status'] == 'estimate' for p in prices)
     result['pricing'] = {
         'status': 'estimate' if complete else 'unpriced',
         'amount': str(sum((Decimal(p['amount']) for p in prices), Decimal(0))) if complete else None,
         'currency': prices[0]['currency'] if complete else None,
         'quote': quote,
-        'notice': 'Sum of per-container estimates for placed cargo only. Remaining/held cargo and excluded charges are not priced. A trip rate applies separately to every used container; this is not a minimum-cost plan, booking or invoice.',
+        'notice': 'Sum of per-container estimates for qualifying cargo only. Pending, remaining and held cargo and excluded charges are not priced. A trip rate applies separately to every qualifying container; this is not a minimum-cost plan, booking or invoice.',
     }
     return result
 
 
 def _context(data=None):
     snapshot = {field: '' for field in SNAPSHOT_FIELDS}
+    snapshot.update({key: meta[0] for key,meta in STUFFING_FIELDS.items()})
     snapshot.update(container_id='auto', max_containers='5',mix_cost_scope='road',sea_display_currency='USD',fx_mode='ecb')
     if data is not None:
         snapshot.update(container_id='20std', max_containers='5' if data.get('container_id')=='auto' else '2')
@@ -604,8 +625,9 @@ def _export(request, kind):
             writer = csv.DictWriter(output, fieldnames=fields)
             writer.writeheader()
             remaining = defaultdict(list)
-            for item in result['unplaced']:
-                if item['reason'] not in ('manual_compliance_hold','temperature_control_manual_hold'):
+            pending = [item for load in result['loads'] if load['stuffing']['status'] == 'pending' for item in load['placed']]
+            for item in [*result['unplaced'], *pending]:
+                if item.get('reason') not in ('manual_compliance_hold','temperature_control_manual_hold'):
                     remaining[item['source_item_id']].append(int(item['item_id'].rsplit('-', 1)[1]))
             for item in parse_csv(request.POST.get('cargo_csv','')):
                 source = item['source_item_id']
@@ -638,10 +660,12 @@ def _export(request, kind):
             writer.writeheader()
             coverage = result['freight_cargo_coverage']
             coverage_notice = (
-                f" Placed cargo only: {coverage['placed_units']} of {coverage['total_units']} units; full shipment not priced."
+                f" Qualifying cargo only: {coverage['placed_units']} of {coverage['total_units']} units; full shipment not priced."
                 if coverage['excluded_units'] else ''
             )
             for load in result['loads']:
+                if load['stuffing']['status'] != 'qualifies':
+                    continue
                 legs=load.get('planning_trip_costs',{})
                 road,sea=legs.get('road',{}),legs.get('sea',{})
                 fs=meta.get('fx_sources',{})
@@ -668,6 +692,8 @@ def _export(request, kind):
                 'whole_container_estimate', 'cost_currency', 'cost_status', 'quote_json', 'pricing_notice'))
             writer.writeheader()
             for load in result['loads']:
+                if load['stuffing']['status'] != 'qualifies':
+                    continue
                 price = load['pricing']
                 writer.writerow(single._safe_csv_row({'load_number': load['load_number'],
                     'container_id': load['container']['id'], 'whole_container_estimate': price['amount'],
@@ -676,7 +702,7 @@ def _export(request, kind):
                     'pricing_notice': price['notice']}))
             content, mime = out.getvalue(), 'text/csv; charset=utf-8'
         else:
-            fields = ['load_number', 'loading_order', 'loading_path_status', 'status', 'reason', 'item_id', 'source_item_id', 'name',
+            fields = ['load_number', 'loading_order', 'loading_path_status', 'status', 'stuffing_status', 'reason', 'item_id', 'source_item_id', 'name',
                       'x', 'y', 'z', 'dx', 'dy', 'dz', 'length_mm', 'width_mm', 'height_mm',
                       'weight_kg', 'orientation', 'rotation_deg', 'load_unit_type', 'stackable', 'floor_only',
                       'max_supported_load_kg', 'stacking_rating_source', 'supported_cargo_kg',
@@ -712,7 +738,8 @@ def _export(request, kind):
             for load in result['loads']:
                 for item in load['placed']:
                     writer.writerow(single._safe_csv_row({**item, **common, 'load_number': load['load_number'],
-                        'status': 'placed', 'reason': '', 'container_id': load['container']['id'],
+                        'status': 'placed' if load['stuffing']['status'] == 'qualifies' else 'provisional',
+                        'reason': '|'.join(load['stuffing']['reasons']), 'container_id': load['container']['id'],
                         'equipment_json':json.dumps(load['container'], ensure_ascii=False),
                         'loading_path_notice': load['loading_preview']['notice'],
                         'planning_envelope_json': json.dumps(item.get('planning_envelope_mm', {})),
@@ -720,6 +747,7 @@ def _export(request, kind):
                         'cost_currency': load['pricing']['currency'], 'cost_status': load['pricing']['status']}))
             for item in result['unplaced']:
                 writer.writerow(single._safe_csv_row({**item, **common, 'load_number': '', 'status': 'unplaced',
+                    'stuffing_status': 'manual_hold' if item['reason'] in ('manual_compliance_hold','temperature_control_manual_hold') else 'unassigned',
                     'allowances_json': json.dumps(single._allowances_data(request.POST) or {}),
                     'cost_status': 'unpriced', 'loading_path_notice': 'No loading sequence for unassigned cargo.'}))
             content, mime = out.getvalue(), 'text/csv; charset=utf-8'

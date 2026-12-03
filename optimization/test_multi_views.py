@@ -11,6 +11,11 @@ from .admission import ComputeRateLimitMiddleware
 from .packing import DEMO_CSV
 
 
+def _relaxed(data):
+    """Pricing/replay fixtures are tiny; make the test's relaxed targets explicit."""
+    return {**data, 'minimum_volume_percent': '0', 'minimum_weight_percent': '0'}
+
+
 class MultiViewsTests(SimpleTestCase):
     def data(self):
         return {'cargo_csv': 'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nA,Large QA,5896,2350,100,10,3,false,fixed\n',
@@ -50,8 +55,8 @@ class MultiViewsTests(SimpleTestCase):
                          [('CR-001','door_or_container_dimensions'),('COLD-001','temperature_control_manual_hold')])
         remaining_rows = list(csv.DictReader(io.StringIO(
             self.client.post('/multi/export/csv/',{**inputs,'remaining_only':'yes'}).content.decode())))
-        self.assertEqual([row['item_id'] for row in remaining_rows],['CR'])
-        complete = self.client.post('/multi/',{**data,'cargo_csv':''.join(manifest.splitlines(keepends=True)[:2])})
+        self.assertEqual([row['item_id'] for row in remaining_rows],['PAL','CR'])
+        complete = self.client.post('/multi/',_relaxed({**data,'cargo_csv':''.join(manifest.splitlines(keepends=True)[:2])}))
         self.assertContains(complete,'Export assigned items CSV')
         self.assertNotContains(complete,'Partial packing plan.')
 
@@ -93,7 +98,7 @@ class MultiViewsTests(SimpleTestCase):
         self.assertIn('?demo=loading', actions)
         self.assertEqual([first_form.index(part) for part in own_flow],
                          sorted(first_form.index(part) for part in own_flow))
-        r=self.client.post('/multi/',self.data())
+        r=self.client.post('/multi/',_relaxed(self.data()))
         self.assertEqual(r.status_code,200,r.content)
         self.assertNotContains(r, '?demo=loading')
         for text in ('Container 1','Container 2','1</strong>units remaining','container_limit_reached',
@@ -101,7 +106,7 @@ class MultiViewsTests(SimpleTestCase):
             self.assertContains(r,text)
         self.assertIn('no-store',r['Cache-Control'])
         self.assertNotContains(r,'Export freight by container CSV (scoped carrier quote)')
-        self.assertContains(self.client.post('/multi/',{**self.data(),**self.quote()}),
+        self.assertContains(self.client.post('/multi/',_relaxed({**self.data(),**self.quote()})),
                             'Export freight by container CSV (scoped carrier quote)')
         for text in ('Containers found, not the minimum.', 'Compare another standard size',
                      'Previous size · read-only comparison', 'data-used="2"', 'data-placed="2"',
@@ -234,21 +239,21 @@ class MultiViewsTests(SimpleTestCase):
 
     def test_scoped_per_container_quotes_and_total(self):
         data={**self.data(),**self.quote()}
-        result=self.client.post('/multi/export/json/',data).json()
+        result=self.client.post('/multi/export/json/',_relaxed(data)).json()
         self.assertEqual(result['pricing']['amount'],'200.50')
         self.assertEqual([l['pricing']['amount'] for l in result['loads']],['100.25','100.25'])
         data['rate_shipment_date']='2027-01-01'
-        result=self.client.post('/multi/export/json/',data).json()
+        result=self.client.post('/multi/export/json/',_relaxed(data)).json()
         self.assertEqual(result['pricing']['status'],'unpriced');self.assertIsNone(result['pricing']['amount'])
         data['rate_amount']='wrong'
-        self.assertEqual(self.client.post('/multi/export/json/',data).status_code,400)
+        self.assertEqual(self.client.post('/multi/export/json/',_relaxed(data)).status_code,400)
 
     def test_freight_csv_one_estimate_per_load_not_per_item(self):
         data = {**self.data(), **self.quote()}
         data['cargo_csv'] = data['cargo_csv'].replace('5896,2350,100,10,3', '2948,2350,100,10,5')
 
         def export(path):
-            response = self.client.post(path, data)
+            response = self.client.post(path, _relaxed(data))
             self.assertEqual(response.status_code, 200, response.content)
             return response, list(csv.DictReader(io.StringIO(response.content.decode())))
 
@@ -411,11 +416,11 @@ class AutomaticEquipmentTests(SimpleTestCase):
         data = {'container_id':'auto','max_containers':'1','mix_1':'20std','remaining_only':'yes',
                 'cargo_csv':header+'A,Long crate,5890,2300,2000,10,3,false,fixed,false,010121\n'
                 +'DG,Held item,100,100,100,1,1,false,fixed,true,\n'}
-        page = self.client.post('/multi/',data)
+        page = self.client.post('/multi/',_relaxed(data))
         self.assertContains(page,'Back to original recommendation')
         self.assertContains(page,'target="_blank" rel="noopener"')
         self.assertEqual(page.context['result']['remaining_replan_count'],2)
-        response = self.client.post('/multi/export/csv/',data)
+        response = self.client.post('/multi/export/csv/',_relaxed(data))
         self.assertEqual(response.status_code,200)
         self.assertIn('cargo-remaining-for-replanning.csv',response['Content-Disposition'])
         items = parse_csv(response.content.decode())
@@ -427,10 +432,11 @@ class AutomaticEquipmentTests(SimpleTestCase):
 
     def test_joint_efficiency_before_container_count_and_require_same_cargo(self):
         from .multi_container import _rank_mixes
-        def row(idx, boxes, volume, payload, price, ids=('A','B')):
+        def row(idx, boxes, volume, payload, price, ids=('A','B'), qualifying=None):
             return (idx,{'totals':{'placed_count':len(ids)},
                          'loads':[{'placed':[{'item_id':item} for item in ids]}]+[{'placed':[]} for _ in range(boxes-1)]},
-                    {'volume_pct':volume,'payload_pct':payload,'trip_cost_cents':price})
+                    {'volume_pct':volume,'payload_pct':payload,'trip_cost_cents':price,
+                     'qualifying_units':len(ids) if qualifying is None else qualifying})
         efficient=row(0,3,95,95,3700)
         much_emptier=row(1,2,90,95,1000)
         swap_cargo=row(2,1,94,94,500,ids=('A','C'))
@@ -443,6 +449,9 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertEqual(chosen[0],5)
         self.assertEqual(dict(options)['cost'][0],5)
         self.assertEqual(dict(options)['efficiency'][0],0)
+        more_candidates = row(6,3,95,95,1000,ids=('A','B','C'),qualifying=0)
+        chosen, _ = _rank_mixes([more_candidates, partial], {}, '')
+        self.assertEqual(chosen[0],4)
 
     def test_road_and_sea_amounts_are_separate_and_not_guessed(self):
         text=self.header+'A,Cargo,10400,2300,2000,23000,1,false,fixed\n'
@@ -452,18 +461,18 @@ class AutomaticEquipmentTests(SimpleTestCase):
               'lane_transfer_direction':'road_sea','lane_transfer_confirmed':'yes',
               'road_local_per_usd':'1','lane_fx_date':'2026-12-01',
               'mix_cost_reference':'Synthetic rate example','cost_road_40std':'800.55'}
-        incomplete=self.client.post('/multi/',data)
+        incomplete=self.client.post('/multi/',_relaxed(data))
         self.assertContains(incomplete,'Full estimate unavailable')
         self.assertIsNone(incomplete.context['result']['planning']['efficiency']['trip_cost'])
-        complete=self.client.post('/multi/',{**data,'cost_sea_40std':'2499.45'})
+        complete=self.client.post('/multi/',_relaxed({**data,'cost_sea_40std':'2499.45'}))
         self.assertContains(complete,'USD 3300.00')
         result=complete.context['result']
         self.assertAlmostEqual(result['planning']['efficiency']['payload_pct'],23000/28800*100)
         self.assertAlmostEqual(result['planning']['efficiency']['volume_pct'],47.84/67.6665484*100,places=2)
-        exact=self.client.post('/multi/export/json/',complete.context['snapshot'])
+        exact=self.client.post('/multi/export/json/',_relaxed(complete.context['snapshot']))
         self.assertEqual(exact.json()['planning']['efficiency']['trip_cost'],'3300.00')
-        self.assertEqual(self.client.post('/multi/',{**data,'cost_sea_40std':'-3'}).status_code,400)
-        self.assertEqual(self.client.post('/multi/',{**data,'cost_sea_measured_2':'100'}).status_code,400)
+        self.assertEqual(self.client.post('/multi/',_relaxed({**data,'cost_sea_40std':'-3'})).status_code,400)
+        self.assertEqual(self.client.post('/multi/',_relaxed({**data,'cost_sea_measured_2':'100'})).status_code,400)
 
     def test_supplied_price_ratios_distinguish_equipment_mixes(self):
         data={'container_id':'auto','max_containers':'3','mix_cost_scope':'road','mix_currency':'INR',
@@ -472,12 +481,12 @@ class AutomaticEquipmentTests(SimpleTestCase):
               'cost_road_40std':'8000','cost_road_measured_1':'1000','cost_road_measured_2':'1600',
               'cargo_csv':self.header+('A,Long,10400,2300,2000,18500,1,false,fixed\n'
                 'B,Medium,5100,2300,2000,9400,1,false,fixed\nC,Small,2600,2300,2000,8800,1,false,fixed\n')}
-        compact=self.client.post('/multi/',data)
+        compact=self.client.post('/multi/',_relaxed(data))
         self.assertEqual(compact.status_code,200)
         plan=compact.context['result']
         self.assertEqual([box['equipment_key'] for box in plan['loads']],['40std','measured_2','measured_1'])
         self.assertEqual(plan['planning']['efficiency']['trip_cost'],'10600.00')
-        two=self.client.post('/multi/',{**data,'mix_1':'40std','mix_2':'40std'})
+        two=self.client.post('/multi/',_relaxed({**data,'mix_1':'40std','mix_2':'40std'}))
         self.assertEqual(two.context['result']['planning']['efficiency']['trip_cost'],'16000.00')
 
     def test_lane_currency_display_and_estimate_disclaimer(self):
@@ -488,24 +497,24 @@ class AutomaticEquipmentTests(SimpleTestCase):
               'lane_fx_date':'2026-12-01','cost_road_40std':'80000','cost_sea_40std':'2500.25',
               'mix_cost_reference':'Synthetic comparable quote, tolls included',
               'cargo_csv':self.header+'A,Long,10400,2300,2000,18500,1,false,fixed\n'}
-        page=self.client.post('/multi/',data)
+        page=self.client.post('/multi/',_relaxed(data))
         for phrase in ('Sea estimate: USD 2500.25','Road estimate: INR 80000.00','USD 1000.00',
                        'Road + sea estimate: USD 3500.25','logistics company or freight forwarder you choose',
                        'Estimate basis:', 'Nhava Sheva, India → Jebel Ali'):
             self.assertContains(page,phrase)
         result=page.context['result']
         self.assertEqual(result['loads'][0]['planning_trip_costs']['sea']['amount'],'2500.25')
-        converted=self.client.post('/multi/',{**data,'sea_display_currency':'EUR','sea_display_per_usd':'0.8'})
+        converted=self.client.post('/multi/',_relaxed({**data,'sea_display_currency':'EUR','sea_display_per_usd':'0.8'}))
         self.assertContains(converted,'Sea estimate: EUR 2000.20')
         self.assertContains(converted,'USD 2500.25 before conversion')
-        self.assertEqual(self.client.post('/multi/export/json/',converted.context['snapshot']).json()['planning']['efficiency']['trip_cost'],'3500.25')
-        self.assertEqual(self.client.post('/multi/',{**data,'sea_departure':''}).status_code,400)
-        self.assertEqual(self.client.post('/multi/',{**data,'lane_fx_date':''}).status_code,400)
-        nofx=self.client.post('/multi/',{**data,'road_local_per_usd':''})
+        self.assertEqual(self.client.post('/multi/export/json/',_relaxed(converted.context['snapshot'])).json()['planning']['efficiency']['trip_cost'],'3500.25')
+        self.assertEqual(self.client.post('/multi/',_relaxed({**data,'sea_departure':''})).status_code,400)
+        self.assertEqual(self.client.post('/multi/',_relaxed({**data,'lane_fx_date':''})).status_code,400)
+        nofx=self.client.post('/multi/',_relaxed({**data,'road_local_per_usd':''}))
         self.assertContains(nofx,'Road estimate: INR 80000.00')
         self.assertContains(nofx,'Full estimate unavailable')
         self.assertIsNone(nofx.context['result']['planning']['efficiency']['trip_cost'])
-        noprice=self.client.post('/multi/',{**data,'cost_road_40std':'','cost_sea_40std':''})
+        noprice=self.client.post('/multi/',_relaxed({**data,'cost_road_40std':'','cost_sea_40std':''}))
         self.assertContains(noprice,'Cargo Fit does not fetch live freight rates')
         self.assertIsNone(noprice.context['result']['planning']['efficiency']['trip_cost'])
 
@@ -519,21 +528,21 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertContains(sample,'Editable example')
         self.assertContains(sample,'Plan example')
         data={**sample.context['snapshot'],'cost_road_40std':'88000'}
-        page=self.client.post('/multi/',data)
+        page=self.client.post('/multi/',_relaxed(data))
         self.assertContains(page,'Road + sea estimate: USD 3600.25')
         self.assertContains(page,'not a carrier quote')
         self.assertContains(page,'Export lane estimates CSV')
-        json_reply=self.client.post('/multi/export/json/',data)
+        json_reply=self.client.post('/multi/export/json/',_relaxed(data))
         self.assertTrue(json_reply.json()['is_lane_example'])
         self.assertEqual(json_reply.json()['planning']['mix_pricing']['provenance'],'illustrative_example')
-        out=self.client.post('/multi/export/quotes/',{**data,'lane_only':'yes'})
+        out=self.client.post('/multi/export/quotes/',_relaxed({**data,'lane_only':'yes'}))
         self.assertIn('illustrative-cargo-lane-estimates.csv',out['Content-Disposition'])
         row=next(csv.DictReader(io.StringIO(out.content.decode())))
         self.assertEqual((row['road_amount'],row['road_usd'],row['sea_usd'],row['combined_usd']),
                          ('88000.00','1100.00','2500.25','3600.25'))
         self.assertEqual(row['provenance'],'illustrative_example')
         self.assertNotIn('whole_container_estimate',row)
-        scoped=self.client.post('/multi/export/quotes/',data)
+        scoped=self.client.post('/multi/export/quotes/',_relaxed(data))
         self.assertEqual(next(csv.DictReader(io.StringIO(scoped.content.decode())))['cost_status'],'unpriced')
 
     def test_unconnected_or_unconfirmed_legs_do_not_combine_or_rank(self):
@@ -541,22 +550,22 @@ class AutomaticEquipmentTests(SimpleTestCase):
         base={**demo,'container_id':'auto','mix_1':'40std','lane_example':''}
         for update in ({'road_delivery':'Mumbai warehouse'},{'lane_transfer_confirmed':''},{'lane_transfer_direction':'sea_road'}):
             data={**base,**update}
-            page=self.client.post('/multi/',data)
+            page=self.client.post('/multi/',_relaxed(data))
             self.assertContains(page,'Sea estimate: USD 2500.25')
             self.assertContains(page,'Road estimate: INR 80000.00')
             self.assertNotContains(page,'Road + sea estimate:')
             self.assertContains(page,'href="#lane_transfer_direction"')
             self.assertEqual(page.context['result']['planning']['fully_priced_candidates'] if 'fully_priced_candidates' in page.context['result']['planning'] else 0,0)
-            out=self.client.post('/multi/export/quotes/',{**data,'lane_only':'yes'})
+            out=self.client.post('/multi/export/quotes/',_relaxed({**data,'lane_only':'yes'}))
             self.assertEqual(next(csv.DictReader(io.StringIO(out.content.decode())))['combined_usd'],'')
         reverse={**base,'lane_transfer_direction':'sea_road','road_pickup':'AEJEA','road_delivery':'Dubai warehouse'}
-        self.assertContains(self.client.post('/multi/',reverse),'Road + sea estimate: USD 3500.25')
+        self.assertContains(self.client.post('/multi/',_relaxed(reverse)),'Road + sea estimate: USD 3500.25')
 
     def test_fixed_equipment_validates_and_links_precise_missing_input(self):
         base=self.client.get('/multi/?demo=lanes').context['snapshot']
-        bad=self.client.post('/multi/',{**base,'cost_road_40std':'not-a-rate'})
+        bad=self.client.post('/multi/',_relaxed({**base,'cost_road_40std':'not-a-rate'}))
         self.assertContains(bad,'Enter nonnegative trip costs',status_code=400)
-        missing=self.client.post('/multi/',{**base,'cost_sea_40std':'','road_local_per_usd':''})
+        missing=self.client.post('/multi/',_relaxed({**base,'cost_sea_40std':'','road_local_per_usd':''}))
         self.assertContains(missing,'href="#cost_sea_40std"')
         self.assertContains(missing,'href="#road_local_per_usd"')
         self.assertNotContains(missing,'href="#cost_sea_20std"')
@@ -566,23 +575,23 @@ class AutomaticEquipmentTests(SimpleTestCase):
         data={'container_id':'40std','max_containers':'1','lane_pricing':'yes','mix_cost_scope':'road',
               'road_pickup':'Ankara','road_delivery':'Istanbul','cost_road_20std':'20000','cost_road_40std':'30000',
               'cargo_csv':self.header+'A,Example,5000,2200,2000,1000,1,false,fixed\n'}
-        response=self.client.post('/multi/',data)
+        response=self.client.post('/multi/',_relaxed(data))
         self.assertContains(response,'href="#mix_currency"',status_code=400)
-        unpriced=self.client.post('/multi/',{**data,'cost_road_20std':'','cost_road_40std':''})
+        unpriced=self.client.post('/multi/',_relaxed({**data,'cost_road_20std':'','cost_road_40std':''}))
         self.assertContains(unpriced,'Full estimate unavailable')
-        in_try=self.client.post('/multi/',{**data,'mix_currency':'TRY','road_local_per_usd':'40','lane_fx_date':'2026-12-01'})
+        in_try=self.client.post('/multi/',_relaxed({**data,'mix_currency':'TRY','road_local_per_usd':'40','lane_fx_date':'2026-12-01'}))
         self.assertContains(in_try,'Road estimate: TRY 30000.00')
         self.assertContains(in_try,'USD 750.00')
-        self.assertContains(self.client.post('/multi/',{**data,'container_id':'20std','mix_currency':'EUR'}),
+        self.assertContains(self.client.post('/multi/',_relaxed({**data,'container_id':'20std','mix_currency':'EUR'})),
                             'Road estimate: EUR 20000.00')
-        self.assertContains(self.client.post('/multi/',{**data,'mix_currency':'USD'}),'Road estimate: USD 30000.00')
+        self.assertContains(self.client.post('/multi/',_relaxed({**data,'mix_currency':'USD'})),'Road estimate: USD 30000.00')
 
     def test_switching_currency_does_not_silently_relabel_existing_rates(self):
         demo=self.client.get('/multi/?demo=lanes').context['snapshot']
         self.assertEqual(demo['road_quote_rate_currency'],'INR')
         switched={**demo,'mix_currency':'EUR','road_local_per_usd':'','mix_cost_scope':'road'}
-        self.assertContains(self.client.post('/multi/',switched),'href="#road_quote_currency_confirm"',status_code=400)
-        corrected=self.client.post('/multi/',{**switched,'road_quote_currency_confirm':'yes','cost_road_40std':'450'})
+        self.assertContains(self.client.post('/multi/',_relaxed(switched)),'href="#road_quote_currency_confirm"',status_code=400)
+        corrected=self.client.post('/multi/',_relaxed({**switched,'road_quote_currency_confirm':'yes','cost_road_40std':'450'}))
         self.assertContains(corrected,'Road estimate: EUR 450.00')
         self.assertNotContains(corrected,'USD 1000.00')
         self.assertEqual(corrected.context['snapshot']['road_quote_rate_currency'],'EUR')
@@ -591,10 +600,10 @@ class AutomaticEquipmentTests(SimpleTestCase):
         data={'container_id':'40std','max_containers':'1','lane_pricing':'yes','mix_cost_scope':'road',
               'road_pickup':'Ankara','road_delivery':'Istanbul','mix_currency':'EUR','cost_road_20std':'250',
               'cargo_csv':self.header+'A,Example,5000,2200,2000,1000,1,false,fixed\n'}
-        page=self.client.post('/multi/',data)
+        page=self.client.post('/multi/',_relaxed(data))
         self.assertContains(page,'href="#cost_road_40std"')
         self.assertNotContains(page,'Road estimate: EUR 250.00')
-        exported=self.client.post('/multi/export/quotes/',{**data,'lane_only':'yes'})
+        exported=self.client.post('/multi/export/quotes/',_relaxed({**data,'lane_only':'yes'}))
         row=next(csv.DictReader(io.StringIO(exported.content.decode())))
         self.assertEqual((row['road_amount'],row['combined_usd']),('',''))
 
@@ -603,7 +612,7 @@ class AutomaticEquipmentTests(SimpleTestCase):
               'road_pickup':'Ankara','road_delivery':'Istanbul','mix_currency':'EUR','cost_road_40std':'450',
               'mix_1':'40std','mix_2':'20std','cargo_csv':self.header+
               'LONG,Example long,10400,2200,2000,1000,1,false,fixed\nSHORT,Example short,5000,2200,2000,1000,1,false,fixed\n'}
-        page=self.client.post('/multi/',data)
+        page=self.client.post('/multi/',_relaxed(data))
         self.assertContains(page,'Freight cost by container')
         self.assertContains(page,'Only 1 of 2 priced')
         self.assertContains(page,'Shipment total: not available')
@@ -615,7 +624,7 @@ class AutomaticEquipmentTests(SimpleTestCase):
         data={**inputs,'lane_example':'','fx_mode':'ecb','road_local_per_usd':'','lane_fx_date':'','sea_display_currency':'EUR'}
         quoted={'date':'2026-11-30','rates':{'USD':'1.25','INR':'100','EUR':'1'}}
         with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted) as feed:
-            page=self.client.post('/multi/',data)
+            page=self.client.post('/multi/',_relaxed(data))
             self.assertEqual(feed.call_count,1)
         self.assertContains(page,'Road + sea estimate: USD 3500.25')
         self.assertContains(page,'Sea estimate: EUR 2000.20')
@@ -624,26 +633,26 @@ class AutomaticEquipmentTests(SimpleTestCase):
         self.assertTrue(page.context['snapshot']['ecb_snapshot'])
         with patch('optimization.ecb_fx.latest_snapshot',side_effect=AssertionError('Exports must not fetch')):
             snapshot=page.context['snapshot']
-            js=self.client.post('/multi/export/json/',snapshot).json()
+            js=self.client.post('/multi/export/json/',_relaxed(snapshot)).json()
             self.assertEqual(js['planning']['efficiency']['trip_cost'],'3500.25')
-            export=self.client.post('/multi/export/quotes/',{**snapshot,'lane_only':'yes'})
+            export=self.client.post('/multi/export/quotes/',_relaxed({**snapshot,'lane_only':'yes'}))
             row=next(csv.DictReader(io.StringIO(export.content.decode())))
             self.assertEqual((row['road_fx_source'],row['road_fx_date'],row['combined_usd']),
                              ('ECB daily reference','2026-11-30','3500.25'))
-            invalid=self.client.post('/multi/export/json/',{**snapshot,'ecb_snapshot':'not-signed'})
+            invalid=self.client.post('/multi/export/json/',_relaxed({**snapshot,'ecb_snapshot':'not-signed'}))
             self.assertContains(invalid,'Return to the planner and repack before exporting.',status_code=400)
             self.assertNotIn('Content-Disposition', invalid)
         with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted):
-            override=self.client.post('/multi/',{**data,'road_local_per_usd':'100','lane_fx_date':'2026-12-01'})
+            override=self.client.post('/multi/',_relaxed({**data,'road_local_per_usd':'100','lane_fx_date':'2026-12-01'}))
         self.assertContains(override,'Road + sea estimate: USD 3300.25')
         self.assertContains(override,'Manual override · as of 2026-12-01')
         with patch('optimization.ecb_fx.latest_snapshot',return_value=None):
-            outage=self.client.post('/multi/',data)
+            outage=self.client.post('/multi/',_relaxed(data))
         self.assertContains(outage,'ECB reference unavailable')
         self.assertContains(outage,'Road estimate: INR 80000.00')
         self.assertContains(outage,'Shipment total: not available')
         with patch('optimization.ecb_fx.latest_snapshot',side_effect=AssertionError('Exports must not fetch')):
-            replay=self.client.post('/multi/export/json/',outage.context['snapshot'])
+            replay=self.client.post('/multi/export/json/',_relaxed(outage.context['snapshot']))
         self.assertIsNone(replay.json()['planning']['efficiency']['trip_cost'])
 
     def test_expired_ecb_snapshot_cannot_silently_change_cost_selected_equipment(self):
@@ -657,20 +666,20 @@ class AutomaticEquipmentTests(SimpleTestCase):
         clock=1_800_000_000
         with patch('django.core.signing.time.time',return_value=clock):
             with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted):
-                page=self.client.post('/multi/',data)
+                page=self.client.post('/multi/',_relaxed(data))
             snapshot=page.context['snapshot']
-            replay=self.client.post('/multi/export/json/',snapshot).json()
+            replay=self.client.post('/multi/export/json/',_relaxed(snapshot)).json()
             self.assertEqual(replay['loads'][0]['equipment_key'],'40std')
             self.assertEqual(replay['planning']['efficiency']['trip_cost'],'200.00')
         with patch('django.core.signing.time.time',return_value=clock+86_401):
             with patch('optimization.ecb_fx.latest_snapshot',side_effect=AssertionError('Exports must not fetch')):
                 for path,options in (('json',{}),('csv',{}),('quotes',{'lane_only':'yes'})):
                     with self.subTest(path=path):
-                        expired=self.client.post(f'/multi/export/{path}/',{**snapshot,**options})
+                        expired=self.client.post(f'/multi/export/{path}/',_relaxed({**snapshot,**options}))
                         self.assertContains(expired,'Return to the planner and repack before exporting.',status_code=400)
                         self.assertNotIn('Content-Disposition',expired)
             with patch('optimization.ecb_fx.latest_snapshot',return_value=quoted) as refresh:
-                repacked=self.client.post('/multi/',snapshot)
+                repacked=self.client.post('/multi/',_relaxed(snapshot))
             refresh.assert_called_once()
             self.assertEqual(repacked.context['result']['loads'][0]['equipment_key'],'40std')
 
@@ -709,7 +718,7 @@ class AutomaticEquipmentTests(SimpleTestCase):
                 group=attrs.get('data-lane-scope')
                 if group:
                     self.assertEqual('hidden' in attrs,scope!='both' and group!=scope)
-            result=self.client.post('/multi/',data)
+            result=self.client.post('/multi/',_relaxed(data))
             self.assertEqual(result.context['result']['planning']['efficiency']['leg_costs'][leg]['amount'],amount)
             self.assertEqual(result.context['result']['planning']['mix_pricing']['provenance'],'illustrative_example')
             self.assertContains(result,'Start a blank shipment')
@@ -718,30 +727,30 @@ class AutomaticEquipmentTests(SimpleTestCase):
     def test_inactive_lane_bad_inputs_do_not_block_selected_quote(self):
         road=self.client.get('/multi/?demo=lanes-road').context['snapshot']
         sea=self.client.get('/multi/?demo=lanes-sea').context['snapshot']
-        response=self.client.post('/multi/',{**road,'cost_sea_20std':'unfinished','sea_display_currency':'??','sea_display_per_usd':'incomplete'})
+        response=self.client.post('/multi/',_relaxed({**road,'cost_sea_20std':'unfinished','sea_display_currency':'??','sea_display_per_usd':'incomplete'}))
         self.assertContains(response,'Road estimate: TRY 18000.00')
         self.assertEqual(response.context['snapshot']['cost_sea_20std'],'unfinished')
-        response=self.client.post('/multi/',{**sea,'cost_road_20std':'unfinished','mix_currency':'??','road_local_per_usd':'garbage'})
+        response=self.client.post('/multi/',_relaxed({**sea,'cost_road_20std':'unfinished','mix_currency':'??','road_local_per_usd':'garbage'}))
         self.assertContains(response,'Sea estimate: JPY 165000.00')
         self.assertEqual(response.context['snapshot']['cost_road_20std'],'unfinished')
 
     def test_sea_submission_preserves_inactive_road_currency_binding(self):
         road = self.client.get('/multi/?demo=lanes-road').context['snapshot']
-        road_saved = self.client.post('/multi/',road).context['snapshot']
+        road_saved = self.client.post('/multi/',_relaxed(road)).context['snapshot']
         self.assertEqual(road_saved['road_quote_rate_currency'],'TRY')
         sea = {**road_saved, 'mix_cost_scope':'sea','mix_currency':'USD',
                'cost_sea_20std':'1100','sea_departure':'Yokohama','sea_arrival':'Hamburg'}
         for hidden_confirmation in ('','yes'):
-            sea_result = self.client.post('/multi/',{**sea,'road_quote_currency_confirm':hidden_confirmation})
+            sea_result = self.client.post('/multi/',_relaxed({**sea,'road_quote_currency_confirm':hidden_confirmation}))
             self.assertContains(sea_result,'Sea estimate: USD 1100.00')
             sea_saved = sea_result.context['snapshot']
             self.assertEqual(sea_saved['road_quote_rate_currency'],'TRY')
             self.assertEqual(sea_saved['road_quote_currency_confirm'],'')
             self.assertEqual(sea_saved['cost_road_20std'],'18000')
             back_to_road = {**sea_saved,'mix_cost_scope':'road'}
-            self.assertContains(self.client.post('/multi/',back_to_road),
+            self.assertContains(self.client.post('/multi/',_relaxed(back_to_road)),
                                 'The road billing currency changed.',status_code=400)
-            approved = self.client.post('/multi/',{**back_to_road,'road_quote_currency_confirm':'yes'})
+            approved = self.client.post('/multi/',_relaxed({**back_to_road,'road_quote_currency_confirm':'yes'}))
             self.assertContains(approved,'Road estimate: USD 18000.00')
             self.assertEqual(approved.context['snapshot']['road_quote_rate_currency'],'USD')
 
@@ -753,12 +762,12 @@ class AutomaticEquipmentTests(SimpleTestCase):
                     'A,Long crate,5890,2300,2000,10,2,false,fixed\n')
         for scope in ('road','sea','both'):
             with self.subTest(scope=scope):
-                page=self.client.post('/multi/',{**base,'mix_cost_scope':scope})
-                self.assertContains(page,'Placed cargo only: 1 of 2 units; full shipment not priced.')
-                self.assertContains(page,'Freight cost by container · Placed cargo only (1 of 2 units)')
+                page=self.client.post('/multi/',_relaxed({**base,'mix_cost_scope':scope}))
+                self.assertContains(page,'Qualifying cargo only: 1 of 2 units; full shipment not priced.')
+                self.assertContains(page,'Freight cost by container · Qualifying cargo only (1 of 2 units)')
                 self.assertNotContains(page,'Shipment total (')
                 self.assertContains(page,'Export lane estimates CSV')
-                exported=self.client.post('/multi/export/quotes/',{**page.context['snapshot'],'lane_only':'yes'})
+                exported=self.client.post('/multi/export/quotes/',_relaxed({**page.context['snapshot'],'lane_only':'yes'}))
                 row=next(csv.DictReader(io.StringIO(exported.content.decode())))
                 self.assertEqual((row['placed_units'],row['total_units'],row['excluded_units'],row['cargo_coverage']),
                                  ('1','2','1','placed_cargo_only'))
@@ -766,10 +775,10 @@ class AutomaticEquipmentTests(SimpleTestCase):
                 if scope=='both':
                     self.assertEqual(row['combined_usd'],'2100.00')
         sea_only_rates={**base,'mix_cost_scope':'both','cost_road_20std':'','lane_transfer_confirmed':''}
-        page=self.client.post('/multi/',sea_only_rates)
+        page=self.client.post('/multi/',_relaxed(sea_only_rates))
         self.assertContains(page,'Export lane estimates CSV')
         self.assertNotContains(page,'Export freight by container CSV (scoped carrier quote)')
-        exported=self.client.post('/multi/export/quotes/',{**page.context['snapshot'],'lane_only':'yes'})
+        exported=self.client.post('/multi/export/quotes/',_relaxed({**page.context['snapshot'],'lane_only':'yes'}))
         row=next(csv.DictReader(io.StringIO(exported.content.decode())))
         self.assertEqual((row['sea_usd'],row['combined_usd']),('1200.00',''))
 
@@ -779,11 +788,11 @@ class AutomaticEquipmentTests(SimpleTestCase):
         for source,escaped in (('A','A'),('=A',"'=A"),("'=A","''=A")):
             with self.subTest(source=source):
                 data={**base,'cargo_csv':self.header+f'{source},Long crate,5890,2300,2000,10,2,false,fixed\n'}
-                exported=self.client.post('/multi/export/csv/',data)
+                exported=self.client.post('/multi/export/csv/',_relaxed(data))
                 row=next(csv.DictReader(io.StringIO(exported.content.decode())))
                 self.assertEqual((row['item_id'],row['unit_indices']),(escaped,'2'))
                 self.assertEqual(parse_csv(exported.content.decode())[0]['item_id'],source+'-002')
         for indices in ('2','2|2','1|101','1|abc'):
             invalid = self.header.strip()+',unit_indices\n'+f'A,Crate,100,100,100,10,2,false,fixed,{indices}\n'
-            self.assertContains(self.client.post('/multi/',{**base,'cargo_csv':invalid}),
+            self.assertContains(self.client.post('/multi/',_relaxed({**base,'cargo_csv':invalid})),
                                 'unit_indices',status_code=400)
