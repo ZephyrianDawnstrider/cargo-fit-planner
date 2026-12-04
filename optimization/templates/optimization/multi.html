@@ -18,6 +18,11 @@
 <section class="panel"><h2>{% if loading_demo %}1. Try the loading demo{% else %}1. Choose a shipment mode{% endif %}</h2>
 {% if snapshot.lane_example == 'yes' %}
 <div class="notice"><strong>Editable example · synthetic rates and exchange rates, not a carrier quote.</strong> This example uses prefilled synthetic per-box operating caps, not standard container capacities. Both minimums remain 95% until you change them. Editing the example does not turn it into a real shipment. <a href="{% url 'multi-plan' %}">Start a blank shipment</a>.</div>
+{% if snapshot.mix_cost_scope == 'both' %}
+<p class="notice"><strong>Combined 40-ft preset before edits:</strong> 0% extra volume reserve and a 26,000 kg illustrative weight limit. The mixed load leaves 8.2 cm of total length and only 1 cm total width at its widest row; the tallest unit clears the example door by only 1.4 cm. This is tight geometric planning only, not handling, floor, axle, route or dispatch approval.</p>
+{% elif snapshot.mix_cost_scope == 'sea' %}
+<p class="notice"><strong>Sea 20-ft preset before edits:</strong> 2% extra volume reserve and a 12,000 kg illustrative weight limit. Four mixed units meet both targets; adding the 600 kg spares crate would exceed the chosen payload cap, so it remains waiting and outside the freight estimate.</p>
+{% endif %}
 {% endif %}
 {% if error %}<p id="multi-plan-error" class="error" role="alert" tabindex="-1" autofocus>{% if error_field == 'multi-copy-csv' %}<strong>{{ error }}</strong> <a data-rate-field href="#multi-copy-csv">Fix cargo CSV</a>{% elif error_field %}<a data-rate-field href="#{{ error_field }}">{{ error }}</a>{% else %}{{ error }}{% endif %}</p>
 {% if cargo_csv_errors %}<p>Check the row and column names below. If the header is incorrect, start with the <a href="{% url 'cargo-template' %}">cargo template</a> header.</p>

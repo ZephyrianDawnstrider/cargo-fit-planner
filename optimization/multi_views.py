@@ -552,10 +552,17 @@ def index(request):
     demo=request.GET.get('demo')
     if request.method=='GET' and demo in ('lanes','lanes-road','lanes-sea'):
         context['snapshot'].update(
-            cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nDEMO,Example crate,10400,2300,2000,18500,1,false,fixed\n',
+            cargo_csv=(
+                'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation,load_unit_type\n'
+                'PEL,Polymer pellet sacks on pallet frames,2400,1170,2260,2800,2,false,fixed,palletized\n'
+                'MACH,Dense machinery in transport crates,2395,1165,2255,3300,2,false,fixed,carton_crate\n'
+                'BALE,Strapped fabric-bale pallet packs,2390,1160,2260,1700,2,false,fixed,palletized\n'
+                'CART,Wrapped carton pallet units,2385,1155,2250,1850,2,false,fixed,palletized\n'
+                'SUP,Palletized mixed consumables,2380,1150,2255,2750,2,false,fixed,palletized\n'
+            ),
             container_id='40std', max_containers='1', lane_pricing='yes',lane_example='yes',mix_currency='INR',fx_mode='manual',
-            volume_buffer_mode='absolute', max_volume_m3='49',
-            weight_buffer_mode='absolute', max_weight_kg='19000',
+            volume_buffer_mode='percent', volume_buffer_percent='0',
+            weight_buffer_mode='absolute', max_weight_kg='26000',
             mix_cost_scope='both',road_pickup='Delhi, India',road_delivery='INNSA · Nhava Sheva',
             sea_departure='INNSA · Nhava Sheva',sea_arrival='AEJEA · Jebel Ali',
             lane_transfer_direction='road_sea',lane_transfer_confirmed='yes',
@@ -563,7 +570,7 @@ def index(request):
             cost_road_40std='80000',cost_sea_40std='2500.25',mix_cost_reference='Synthetic example; not a market rate')
         if demo=='lanes-road':
             context['snapshot'].update(
-                container_id='20std',mix_cost_scope='road',max_volume_m3='4.2',max_weight_kg='1450',
+                container_id='20std',mix_cost_scope='road',volume_buffer_mode='absolute',max_volume_m3='4.2',max_weight_kg='1450',
                 cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nROAD,Example crate,1400,900,800,350,4,false,fixed\n',
                 road_pickup='Ankara, Türkiye',road_delivery='Istanbul, Türkiye',mix_currency='TRY',
                 cost_road_20std='18000',cost_road_40std='',road_local_per_usd='40',
@@ -571,8 +578,15 @@ def index(request):
                 lane_transfer_direction='',lane_transfer_confirmed='')
         elif demo=='lanes-sea':
             context['snapshot'].update(
-                container_id='20std',mix_cost_scope='sea',max_volume_m3='8.2',max_weight_kg='1850',
-                cargo_csv='item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation\nSEA,Example crate,1100,800,900,180,10,false,fixed\n',
+                container_id='20std',mix_cost_scope='sea',volume_buffer_mode='percent',volume_buffer_percent='2',max_weight_kg='12000',
+                cargo_csv=(
+                    'item_id,name,length_mm,width_mm,height_mm,weight_kg,quantity,stackable,orientation,load_unit_type\n'
+                    'PEL,Polymer pellet sacks on pallet frames,2910,1170,2240,3900,1,false,fixed,palletized\n'
+                    'CART,Wrapped carton pallet units,2910,1160,2230,1700,1,false,fixed,palletized\n'
+                    'BALE,Strapped fabric-bale pallet packs,2910,1165,2240,2300,1,false,fixed,palletized\n'
+                    'MACH,Dense replacement machinery crate,2910,1150,2230,3800,1,false,fixed,carton_crate\n'
+                    'SPARE,Compact dense spares crate,700,600,500,600,1,false,fixed,carton_crate\n'
+                ),
                 sea_departure='Yokohama, Japan',sea_arrival='Hamburg, Germany',
                 sea_display_currency='JPY',sea_display_per_usd='150',cost_sea_20std='1100',cost_sea_40std='',
                 road_pickup='',road_delivery='',mix_currency='',cost_road_40std='',road_local_per_usd='',

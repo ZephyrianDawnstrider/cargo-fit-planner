@@ -729,11 +729,56 @@ class AutomaticEquipmentTests(SimpleTestCase):
             self.assertEqual(pack['stuffing']['minimum_volume_percent'], 95)
             self.assertEqual(pack['stuffing']['minimum_weight_percent'], 95)
             self.assertEqual(pack['stuffing']['stuffed_containers'], 1)
-            self.assertEqual(pack['loads'][0]['stuffing']['effective_volume_m3'], float(data['max_volume_m3']))
-            self.assertEqual(pack['loads'][0]['stuffing']['effective_payload_kg'], float(data['max_weight_kg']))
+            load = pack['loads'][0]
+            if demo == 'lanes':
+                self.assertEqual((data['volume_buffer_mode'], data['volume_buffer_percent'], data['max_volume_m3']),
+                                 ('percent', '0', ''))
+                self.assertEqual((data['weight_buffer_mode'], data['max_weight_kg']), ('absolute', '26000'))
+                self.assertContains(result, 'Combined 40-ft preset before edits')
+                self.assertContains(result, 'clears the example door by only 1.4 cm')
+                self.assertEqual(pack['stuffing']['stuffed_units'], 10)
+                self.assertEqual(pack['unplaced'], [])
+                self.assertEqual((load['totals']['placed_volume_m3'], load['totals']['placed_weight_kg']),
+                                 (62.54700475, 24800))
+                self.assertAlmostEqual(load['stuffing']['effective_volume_m3'], 65.632676992)
+                self.assertEqual(load['stuffing']['effective_payload_kg'], 26000)
+                self.assertEqual(load['loading_preview']['status'], 'checked')
+                self.assertCountEqual([(row['x'], row['y'], row['z']) for row in load['placed']],
+                                      [(x, y, 0) for x, width in ((0, 1170), (2400, 1165), (4795, 1160),
+                                                                  (7185, 1155), (9570, 1150)) for y in (0, width)])
+                self.assertEqual({row['source_item_id'] for row in load['placed']},
+                                 {'PEL', 'MACH', 'BALE', 'CART', 'SUP'})
+                json_pack = self.client.post('/multi/export/json/', result.context['snapshot']).json()
+                self.assertEqual(json_pack['stuffing'], pack['stuffing'])
+                self.assertEqual(json_pack['loads'][0]['stuffing'], load['stuffing'])
+            elif demo == 'lanes-sea':
+                self.assertContains(result, 'Sea 20-ft preset before edits')
+                self.assertEqual((data['volume_buffer_mode'], data['volume_buffer_percent'], data['max_volume_m3']),
+                                 ('percent', '2', ''))
+                self.assertEqual((load['totals']['placed_volume_m3'], load['totals']['placed_weight_kg']),
+                                 (30.210747, 11700))
+                self.assertAlmostEqual(load['stuffing']['effective_volume_m3'], 31.51852213048)
+                self.assertEqual(load['stuffing']['effective_payload_kg'], 12000)
+                self.assertEqual(pack['stuffing']['stuffed_units'], 4)
+                self.assertEqual([(item['item_id'], item['reason']) for item in pack['unplaced']],
+                                 [('SPARE-001', 'adjusted_payload_limit')])
+                snapshot = result.context['snapshot']
+                replan = self.client.post('/multi/export/csv/', {**snapshot, 'remaining_only': 'yes'})
+                self.assertEqual([(row['item_id'],row['quantity']) for row in
+                                  csv.DictReader(io.StringIO(replan.content.decode()))], [('SPARE','1')])
+            else:
+                self.assertEqual(load['stuffing']['effective_volume_m3'], float(data['max_volume_m3']))
+                self.assertEqual(load['stuffing']['effective_payload_kg'], float(data['max_weight_kg']))
             quote = self.client.post('/multi/export/quotes/',{**result.context['snapshot'],'lane_only':'yes'})
             self.assertContains(quote,'Illustrative example with example operating caps, not a carrier quote.')
-            self.assertEqual(len(list(csv.DictReader(io.StringIO(quote.content.decode())))), 1)
+            rows = list(csv.DictReader(io.StringIO(quote.content.decode())))
+            self.assertEqual(len(rows), 1)
+            if demo == 'lanes':
+                self.assertEqual(rows[0]['combined_usd'], '3500.25')
+            elif demo == 'lanes-sea':
+                self.assertEqual((rows[0]['sea_usd'], rows[0]['placed_units'], rows[0]['total_units'],
+                                  rows[0]['excluded_units']), ('1100.00','4','5','1'))
+                self.assertIn('full shipment not priced', rows[0]['notice'])
             self.assertEqual(result.context['result']['planning']['efficiency']['leg_costs'][leg]['amount'],amount)
             self.assertEqual(result.context['result']['planning']['mix_pricing']['provenance'],'illustrative_example')
             self.assertContains(result,'Start a blank shipment')
